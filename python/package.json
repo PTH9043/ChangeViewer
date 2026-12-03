@@ -1,0 +1,14 @@
+{
+  "name": "changeviewer",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Local change-review desktop tool for any Git repository (Python backend + Electron window).",
+  "license": "MIT",
+  "scripts": {
+    "start": "python server.py --open",
+    "browser": "python server.py --browser"
+  },
+  "devDependencies": {
+    "electron": "^41.5.0"
+  }
+}

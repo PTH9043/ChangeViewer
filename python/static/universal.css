@@ -1,0 +1,25 @@
+/* 범용판 추가 스타일: 저장소 열기 대화 상자, 언어 배지, 자동 둘러보기 자막 */
+#openRepoBtn { white-space: nowrap; }
+.lang-badges { display: inline-flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; max-width: 34vw; }
+.lang-badge { font-size: 11px; line-height: 18px; padding: 0 7px; border-radius: 9px; background: #1E293B;
+  color: #CBD5E1; border: 1px solid #334155; white-space: nowrap; }
+.lang-badge.build { background: #14281F; border-color: #1F5135; color: #86EFAC; }
+.lang-badge.parser { background: #221A33; border-color: #4C3A75; color: #C4B5FD; }
+.open-repo-dialog { background: #0F172A; color: #E2E8F0; border: 1px solid #334155; border-radius: 10px;
+  padding: 18px 20px; width: min(620px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.55); }
+.open-repo-dialog::backdrop { background: rgba(2, 6, 23, .6); }
+.open-repo-dialog h3 { margin: 0 0 6px; font-size: 16px; }
+.open-repo-dialog p { margin: 0 0 10px; font-size: 12px; }
+.open-repo-dialog input[type=text] { width: 100%; box-sizing: border-box; padding: 8px 10px; font: 13px/1.4 Consolas, ui-monospace, monospace;
+  background: #020617; color: #E2E8F0; border: 1px solid #475569; border-radius: 6px; margin-bottom: 8px; }
+.open-repo-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.open-repo-error { color: #FCA5A5; min-height: 1em; margin-top: 8px !important; }
+/* 비교 화면 구문 강조: 바뀐 줄 배경 위에서도 읽히도록 배경은 두지 않는다 */
+table.diff td.cd .hljs-comment, table.diff td.cd .hljs-quote { font-style: italic; }
+/* 자동 둘러보기 자막 */
+#cvTourCaption { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 9999;
+  background: rgba(15, 23, 42, .94); color: #F8FAFC; border: 1px solid #38BDF8; border-radius: 12px;
+  padding: 12px 20px; font-size: 17px; line-height: 1.45; max-width: min(1100px, 86vw); text-align: center;
+  box-shadow: 0 12px 40px rgba(0,0,0,.5); pointer-events: none; transition: opacity .25s; }
+#cvTourCaption small { display: block; color: #93C5FD; font-size: 13px; margin-top: 2px; }
+#cvTourCaption .step { color: #38BDF8; font-weight: 700; margin-right: 8px; }

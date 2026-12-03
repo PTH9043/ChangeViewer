@@ -1,0 +1,6 @@
+# ChangeViewer 본체는 Python 표준 라이브러리만으로 동작합니다.
+# 아래 패키지는 선택 사항입니다. 설치하면 Python·JS/TS·Java·Go·Rust 구조를 구문 트리(tree-sitter)로 정확하게 읽고,
+# 없으면 표준 라이브러리 ast(Python)와 정규식(그 밖의 언어)으로 대신 읽습니다.
+# 언어 문법은 처음 쓸 때 tree-sitter-language-pack이 내려받아 캐시합니다(인터넷 필요).
+tree-sitter>=0.25
+tree-sitter-language-pack>=1.0

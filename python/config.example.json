@@ -1,0 +1,21 @@
+{
+  "port": 8765,
+  "analysis": {"model": "qwen2.5-coder:7b"},
+  "projects": [
+    {"root": "~/work/my-python-app"},
+    {"root": "~/work/web-frontend", "name": "Web", "build": {"tool": "npm", "commands": {"test": [["npm", "test"]]}}},
+    {"root": "~/work/native-engine", "build": {"solution": "Engine.sln", "configs": ["Debug|x64", "Release|x64"]},
+     "rules": {
+       "extensions": [".h", ".hpp", ".cpp"],
+       "patterns": [
+         {"id": "no-raw-new", "severity": "warning", "regex": "\\bnew\\s+\\w", "message": "raw new 대신 스마트 포인터"}
+       ]
+     }},
+    {"root": "~/work/legacy", "build": false}
+  ],
+  "ai_logs": {
+    "claude": ["~/.claude/projects"],
+    "codex": ["~/.codex/sessions"],
+    "gemini": ["~/.gemini/antigravity-cli/brain"]
+  }
+}

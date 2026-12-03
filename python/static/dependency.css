@@ -1,0 +1,83 @@
+/* 종속 관계도. 색은 dataviz 검증 스크립트로 이 화면 배경(#15191c)에서 확인한 값만 쓴다.
+   관계 종류(범주): 보유 #3987e5 · 시그니처 #d95926 · 참조 #199e70 — 전 쌍 CVD ΔE ≥ 9.4, 정상 시각 ΔE ≥ 20.9
+   선 모양을 함께 바꿔(실선·긴 점선·짧은 점선) 색만으로 구분하지 않게 한다.
+   '구현에서 사용'(#6f7c86)과 '상속'(#b9c3ca)은 무채색 보조선이다 — 정상 시각 ΔE 23.3, 점선으로도 구분.
+   선택 강조: 의존함 #0ca30c · 의존받음 #9085e9 — CVD ΔE 25.6 */
+#dependencyView {
+  --dep-own:#3987e5; --dep-signature:#d95926; --dep-ref:#199e70; --dep-use:#6f7c86; --dep-inheritance:#b9c3ca;
+  --dep-out:#0ca30c; --dep-in:#9085e9; --dep-surface:#15191c;
+}
+.dep-filters { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px 14px; }
+.dep-filters label { display:inline-flex; align-items:center; gap:6px; }
+.dep-swatch { display:inline-block; width:26px; height:0; border-top:2px solid var(--c); }
+.dep-swatch.kind-own { --c:var(--dep-own); }
+.dep-swatch.kind-ref { --c:var(--dep-ref); border-top-style:dashed; }
+.dep-swatch.kind-signature { --c:var(--dep-signature); border-top-style:dotted; border-top-width:3px; }
+.dep-swatch.kind-use { --c:var(--dep-use); border-top-width:1.5px; }
+.dep-swatch.kind-inheritance { --c:var(--dep-inheritance); border-top-style:dotted; border-top-width:2px; }
+.dep-key-out { color:#5fd35f; font-weight:600; }
+.dep-key-in { color:#aea6f0; font-weight:600; }
+
+.dep-scroll { position:relative; margin:0 auto; }
+.dep-stage { position:absolute; left:0; top:0; transform-origin:0 0; }
+.dep-edges { position:absolute; left:0; top:0; overflow:visible; }
+
+/* 클래스 상자: 글자는 글자 색만 쓰고, 모듈 이름은 한 단계 낮은 글자 색으로 둔다. */
+.dep-node { position:absolute; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:.38em .85em;
+  width:max-content; min-width:96px; max-width:340px; border:1px solid #3d4d58; border-radius:6px; background:#1f282e; color:#e6ebef; font:13px var(--ui-font);
+  white-space:nowrap; text-align:center; overflow:hidden; cursor:pointer; z-index:1; box-shadow:0 0 0 2px var(--dep-surface); }
+.dep-node strong { font:600 1em/1.25 var(--code-font); max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dep-node small { color:#a6b4be; font-size:.78em; line-height:1.2; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dep-node.cycle { border-style:dashed; border-color:#8f9ca6; }
+.dep-node[aria-pressed=true] { border-color:#79bcf4; background:#253a49; box-shadow:0 0 0 2px var(--dep-surface), 0 0 0 4px #79bcf466; }
+.dep-node.dim { opacity:.32; }
+.dep-node:hover { background:#2b3943; opacity:1; }
+.dep-node:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* 선: 2px 이하의 얇은 선, 종류별 색 + 선 모양. 투명한 넓은 선(dep-hit)이 마우스 대상이다. */
+.dep-link { --c:var(--dep-use); }
+.dep-link.kind-own { --c:var(--dep-own); }
+.dep-link.kind-ref { --c:var(--dep-ref); }
+.dep-link.kind-signature { --c:var(--dep-signature); }
+.dep-link.kind-inheritance { --c:var(--dep-inheritance); }
+.dep-edge { fill:none; stroke:var(--c); stroke-width:1.8; stroke-linecap:round; opacity:.9; transition:opacity .12s; }
+.dep-link.kind-use .dep-edge { stroke-width:1.3; opacity:.75; }
+.dep-link.kind-ref .dep-edge { stroke-dasharray:7 4; }
+.dep-link.kind-signature .dep-edge { stroke-dasharray:2 3.5; stroke-width:2.2; }
+.dep-link.kind-inheritance .dep-edge { stroke-dasharray:1 4; stroke-width:2; }
+.dep-hit { fill:none; stroke:transparent; stroke-width:12; pointer-events:stroke; cursor:help; }
+.dep-link.dim .dep-edge { opacity:.07; }
+.dep-link.out .dep-edge { stroke:var(--dep-out); stroke-width:2.6; opacity:1; }
+.dep-link.in .dep-edge { stroke:var(--dep-in); stroke-width:2.6; opacity:1; }
+.dep-edges.hovering .dep-link:not(.hot) .dep-edge { opacity:.08; }
+.dep-edges.hovering .dep-link.hot .dep-edge { opacity:1; stroke-width:2.4; }
+.dep-link:hover .dep-edge { opacity:1; stroke-width:2.6; }
+marker path { fill:var(--dep-use); }
+marker.mark-own path { fill:var(--dep-own); } marker.mark-ref path { fill:var(--dep-ref); }
+marker.mark-signature path { fill:var(--dep-signature); } marker.mark-inheritance path { fill:var(--dep-inheritance); }
+marker.mark-out path { fill:var(--dep-out); } marker.mark-in path { fill:var(--dep-in); }
+
+.dep-alone { margin:.6em .9em 1em; font:13px var(--ui-font); color:#b8c5cf; }
+.dep-alone div { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+.dep-alone button { white-space:normal; overflow-wrap:anywhere; word-break:break-word; max-width:100%; text-align:left; }
+.dep-alone button[aria-pressed=true] { border-color:#79bcf4; }
+.dep-key { display:inline; }
+
+/* 상세: 관계 종류 이름표는 글자 색으로 쓰고, 옆의 선 견본이 종류를 나타낸다. */
+.dep-badge { display:inline-flex; align-items:center; gap:5px; padding:0 .45em; border-radius:3px; font-size:.85em; color:#d3dce2; border:1px solid #3d4d58; }
+.dep-badge::before { content:""; width:16px; border-top:2px solid var(--c); }
+.dep-badge.kind-own { --c:var(--dep-own); } .dep-badge.kind-ref { --c:var(--dep-ref); }
+.dep-badge.kind-ref::before { border-top-style:dashed; }
+.dep-badge.kind-signature { --c:var(--dep-signature); } .dep-badge.kind-signature::before { border-top-style:dotted; border-top-width:3px; }
+.dep-badge.kind-use { --c:var(--dep-use); } .dep-badge.kind-inheritance { --c:var(--dep-inheritance); }
+.dep-badge.kind-inheritance::before { border-top-style:dotted; }
+.dep-relation { padding:5px 0; border-bottom:1px solid var(--line); }
+.dep-relation > button { font:600 1em var(--code-font); }
+.dep-kind { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin:3px 0 0 1em; }
+.dep-evidence { display:inline-flex; align-items:baseline; gap:6px; max-width:100%; }
+.dep-evidence code { color:#c9d4dc; font:12px var(--code-font); white-space:pre-wrap; overflow-wrap:anywhere; }
+
+@media (forced-colors: active) {
+  .dep-edge { stroke:CanvasText; }
+  .dep-link.out .dep-edge, .dep-link.in .dep-edge { stroke:Highlight; }
+}

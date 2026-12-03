@@ -1,0 +1,10 @@
+{
+  "port": 8765,
+  "analysis": {"model": "qwen2.5-coder:7b"},
+  "projects": [],
+  "ai_logs": {
+    "claude": ["~/.claude/projects"],
+    "codex": ["~/.codex/sessions"],
+    "gemini": ["~/.gemini/antigravity-cli/brain"]
+  }
+}

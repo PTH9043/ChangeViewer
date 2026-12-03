@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 서버가 실행할 때마다 이 자리표시자를 접근 토큰으로 바꿔 넣는다. -->
+<meta name="cv-token" content="__CV_TOKEN__">
+<title>ChangeViewer · 변경 보기</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/structure.css">
+<link rel="stylesheet" href="/static/class-diagram.css">
+<link rel="stylesheet" href="/static/change-tree.css">
+<link rel="stylesheet" href="/static/archive.css">
+<link rel="stylesheet" href="/static/dependency.css">
+<link rel="stylesheet" href="/static/runtime.css">
+<link rel="stylesheet" href="/static/hljs-theme.css">
+<link rel="stylesheet" href="/static/universal.css">
+</head>
+<body>
+
+<!-- 머리 막대: 프로젝트 선택, 색인 진행 상태, 새로고침, 빌드 확인, 기준 저장 -->
+<header id="topbar">
+  <div class="brand">ChangeViewer</div>
+  <label class="project-pick">프로젝트
+    <select id="projectSelect" title="볼 프로젝트"></select>
+  </label>
+  <button id="openRepoBtn" type="button" title="다른 로컬 Git 저장소를 엽니다(어떤 언어든 가능)">＋ 저장소 열기</button>
+  <span id="langBadges" class="lang-badges" aria-label="이 저장소의 언어"></span>
+  <label class="text-size-pick">배율
+    <select id="textSize" title="UI 확대 배율 (Ctrl+B로 이력·파일 패널 접기)">
+      <option value="80">80%</option>
+      <option value="90">90%</option>
+      <option value="100" selected>100%</option>
+      <option value="110">110%</option>
+      <option value="125">125%</option>
+      <option value="150">150%</option>
+      <option value="175">175%</option>
+      <option value="200">200%</option>
+    </select>
+  </label>
+  <button id="sidebarToggleBtn" type="button" aria-pressed="true" title="상단 이력 및 좌측 파일 패널 표시 전환 (Ctrl+B)">이력·파일 패널</button>
+  <button id="cmdPaletteBtn" type="button" title="빠른 이동 명령 팔레트 열기 (Ctrl+K)">⌘ 이동 (Ctrl+K)</button>
+  <div id="indexStatus" class="index-status" aria-live="polite">
+    <span class="index-text"></span>
+    <span class="index-bar" hidden><span class="index-fill"></span></span>
+  </div>
+  <div class="spacer"></div>
+  <button id="refreshBtn" type="button" title="타임라인과 지금 작업을 다시 읽습니다">새로고침</button>
+  <!-- 빌드 확인: 진행 중이면 버튼 자리에 경과 시간·구성과 중지 버튼을 보여 준다 -->
+  <div id="buildBox" class="build-box">
+    <span id="buildProgress" class="build-progress" hidden aria-live="polite">
+      <span class="build-spin" aria-hidden="true"></span>
+      <span id="buildProgText" class="build-prog-text"></span>
+      <button id="buildCancel" type="button" title="진행 중인 빌드를 멈춥니다">중지</button>
+    </span>
+    <button id="buildBtn" type="button" disabled>빌드 확인</button>
+  </div>
+  <button id="commitBtn" type="button" class="primary" title="지금 작업을 Git 커밋으로 저장합니다">기준 저장</button>
+</header>
+
+<!-- 위: 타임라인 -->
+<section id="timelinePane">
+  <div class="history-tools">
+    <nav aria-label="이력 보기 방식">
+      <button type="button" id="historyMode" aria-pressed="true" aria-controls="historyPanel">시간별 이력</button>
+      <button type="button" id="timelineMode" aria-pressed="false" aria-controls="timelineChart">노드 타임라인</button>
+    </nav>
+    <div id="historyFilters">
+      <label><span>시간대</span> <select id="historyHour"><option value="">전체 시간</option></select></label>
+      <input id="historyQuery" type="search" aria-label="작업 제목, 파일 경로, 작성 도구, 커밋 번호 검색" placeholder="작업 제목 · 파일 경로 · 도구 · 커밋 번호 검색">
+    </div>
+  </div>
+  <section id="historyPanel" aria-label="최신순 변경 이력">
+    <div id="historyCount" class="history-caption" aria-live="polite">변경 이력을 불러오는 중…</div>
+    <div id="historyRows" aria-label="검색 결과"></div>
+  </section>
+  <div id="timelineChart" hidden>
+  <div class="pane-strip">
+    <span class="strip-title">타임라인</span>
+    <span id="timelineCount" class="dim"></span>
+    <span class="spacer"></span>
+    <span class="legend">
+      <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg-commit"/></svg>커밋</span>
+      <span class="lg"><svg width="12" height="12"><path d="M6 0.8 L11.2 6 L6 11.2 L0.8 6 Z" class="lg-commit"/></svg>기준</span>
+      <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg-work"/></svg>지금 작업</span>
+      <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg-present"/></svg>남음</span>
+      <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg-partial-ring"/><path d="M1.5 6 A4.5 4.5 0 0 0 10.5 6 Z" class="lg-partial-fill"/></svg>일부 남음</span>
+      <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg-gone"/></svg>덮어써짐</span>
+      <span class="lg"><span class="lg-ring"></span>고른 파일을 바꾼 노드</span>
+    </span>
+  </div>
+  <div class="timeline-row">
+    <svg id="laneLabels" aria-hidden="true"></svg>
+    <div id="timelineScroll">
+      <svg id="timeline" role="img" aria-label="변경 타임라인"></svg>
+    </div>
+  </div>
+  </div>
+</section>
+
+<!-- 아래: 왼쪽 파일 트리 + 오른쪽 좌우 비교 -->
+<div class="pane-split" data-split="history" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="timelinePane" aria-label="이력과 작업 영역 높이 조절"></div>
+<main id="lower">
+  <aside id="treePane">
+    <!-- 탭 전환은 아래 두 칸의 표시만 바꾼다(트리 내용과 접힘 상태는 그대로 남는다) -->
+    <div id="leftTabs" class="left-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="changes" class="on" aria-selected="true" title="고른 노드에서 바뀐 파일">바뀐 파일</button>
+      <button type="button" role="tab" data-tab="files" aria-selected="false" title="지금 작업 폴더의 파일 전체. 파일을 누르면 줄별 출처를 봅니다">전체 파일</button>
+    </div>
+    <div id="changesBox" class="tab-box">
+      <div id="savedFiles" aria-label="선택한 보관 기록의 파일"></div>
+      <div id="nodeSummary" class="node-summary"></div>
+      <div id="buildPanel" class="build-panel"></div>
+      <div id="tree" class="tree"></div>
+    </div>
+    <div id="fileTree" class="tree file-tree" hidden></div>
+  </aside>
+  <div id="splitter" class="pane-split" data-split="tree" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="treePane" aria-label="파일 목록 너비 조절"></div>
+  <section id="diffPane" class="class-mode">
+    <nav id="changeViews" class="left-tabs" aria-label="변경 보기 방식">
+      <button type="button" data-view="graph" class="on" aria-pressed="true">변경 관계도</button>
+      <button type="button" data-view="structure" aria-pressed="false">전체 클래스 구조</button>
+      <button type="button" data-view="deps" aria-pressed="false">종속 관계도</button>
+      <button type="button" data-view="runtime" aria-pressed="false">객체·호출 기록</button>
+      <button type="button" data-view="protocol" aria-pressed="false">프로토콜</button>
+      <button type="button" data-view="diff" aria-pressed="false">파일 비교</button>
+    </nav>
+    <section id="historyDetail" aria-label="선택한 변경 이력" hidden>
+      <header><strong data-history-title></strong><button type="button" data-history-close aria-label="변경 이력 상세 닫기">닫기</button></header>
+      <p data-ide-status role="status"></p>
+      <div data-ide-choices></div>
+      <section aria-label="AI 변경 분석">
+        <h4>AI 변경 분석 <small data-analysis-model></small></h4>
+        <p data-analysis-status role="status"></p>
+        <div data-analysis-findings></div>
+        <div class="deep-explain">
+          <button type="button" data-deep-run title="누를 때만 Claude Sonnet이 이 변경의 의도와 영향을 설명합니다(사용량이 듭니다)">Sonnet으로 자세히</button>
+          <p data-deep-status role="status"></p>
+          <div data-deep-text></div>
+        </div>
+      </section>
+    </section>
+    <section id="classGraph" aria-label="변경 관계도">
+      <div class="ct-toolbar" aria-label="변경 트리 보기">
+        <span>상속 트리</span>
+        <div class="ct-scope" role="group" aria-label="변경 관계도 표시 범위">
+          <button type="button" data-tree-scope="changed" aria-pressed="true" title="이번 이력에서 바뀐 클래스와 그 기반 클래스만 표시합니다">변경된 이력만</button>
+          <button type="button" data-tree-scope="all" aria-pressed="false" title="기준 시점의 전체 상속 트리를 표시하고 바뀐 클래스는 강조합니다">전체</button>
+        </div>
+        <div class="map-scale" role="group" aria-label="변경 관계도 배율">
+          <button type="button" data-tree-zoom="out" aria-label="변경 관계도 축소" title="축소 (Ctrl+휠 아래)">−</button>
+          <output class="zoom-level" aria-live="polite">100%</output>
+          <button type="button" data-tree-zoom="in" aria-label="변경 관계도 확대" title="확대 (Ctrl+휠 위)">+</button>
+          <button type="button" data-tree-zoom="reset" title="100% 배율로 되돌립니다">실제 크기</button>
+        </div>
+        <button type="button" data-tree-fit aria-pressed="false">너비 맞춤</button>
+        <button type="button" data-tree-wide aria-pressed="false">관계도 넓게</button>
+      </div>
+      <div class="cg-map"><div class="empty">변경 관계도를 불러오는 중…</div></div>
+      <div class="pane-split" data-split="detail" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="관계도와 변경 줄 높이 조절" aria-controls="classDetail"></div>
+      <section id="classDetail" class="cg-detail split-detail" aria-label="선택한 노드의 변경 줄" hidden></section>
+    </section>
+    <section id="structureView" class="project-view" aria-label="현재 코드의 클래스 구조" hidden>
+      <div class="pv-toolbar">
+        <div class="structure-modes" role="group" aria-label="클래스 구조 표시 방식">
+          <button type="button" data-structure-mode="tree" aria-pressed="true">글자 트리</button>
+          <button type="button" data-structure-mode="diagram" aria-pressed="false">그림 보기</button>
+        </div>
+        <input type="search" class="structure-search" placeholder="클래스 · 구조체 검색…" aria-label="클래스 검색">
+        <label>클래스 <select class="structure-select"><option value="">전체 클래스</option></select></label>
+        <label><input type="checkbox" class="neighbors" disabled> 선택한 클래스의 상속만</label>
+        <div class="structure-tree-actions" role="group" aria-label="트리 펼치기 제어">
+          <button type="button" data-action="expand-all">모두 펼치기</button>
+          <button type="button" data-action="collapse-all">모두 접기</button>
+        </div>
+        <div class="map-scale structure-diagram-actions" role="group" aria-label="구조도 배율" hidden>
+          <button type="button" data-action="out" aria-label="구조도 축소" title="축소 (Ctrl+휠 아래)">−</button>
+          <output class="zoom-level" aria-live="polite">100%</output>
+          <button type="button" data-action="in" aria-label="구조도 확대" title="확대 (Ctrl+휠 위)">+</button>
+          <button type="button" data-action="reset" title="100% 배율로 되돌립니다">100%</button>
+          <button type="button" data-action="fit">전체 맞춤</button>
+        </div>
+        <span class="pv-status" role="status" style="margin-left:auto"></span>
+      </div>
+      <div class="pv-split-body">
+        <div class="pv-canvas"><div class="empty">클래스 구조를 불러오는 중…</div></div>
+        <section class="pv-detail" id="structureDetail" aria-label="선택한 클래스의 멤버 변수·함수·연결 근거" hidden></section>
+      </div>
+    </section>
+    <section id="dependencyView" class="project-view" aria-label="현재 코드의 클래스 종속 관계" hidden>
+      <div class="pv-toolbar">
+        <label>클래스 <select class="dep-select"><option value="">전체 클래스</option></select></label>
+        <label><input type="checkbox" class="dep-nearby" disabled> 1-Hop 직접 연결만</label>
+        <div class="dep-popover-wrap">
+          <button type="button" class="dep-filter-trigger" aria-expanded="false">관계 유형 (4/5) ▾</button>
+          <div class="dep-popover" hidden>
+            <div class="dep-popover-presets">
+              <button type="button" data-dep-preset="strong">강한 결합만</button>
+              <button type="button" data-dep-preset="header">헤더 의존만</button>
+              <button type="button" data-dep-preset="all">전체</button>
+            </div>
+            <label title="값·SHPTR·UQPTR·컨테이너로 가진 멤버 변수"><input type="checkbox" data-dep-kind="own" checked><span class="dep-swatch kind-own" aria-hidden="true"></span>멤버 보유</label>
+            <label title="WKPTR·포인터·참조 멤버 변수"><input type="checkbox" data-dep-kind="ref" checked><span class="dep-swatch kind-ref" aria-hidden="true"></span>멤버 참조</label>
+            <label title="클래스에 선언한 함수의 매개변수·반환 타입"><input type="checkbox" data-dep-kind="signature" checked><span class="dep-swatch kind-signature" aria-hidden="true"></span>함수 시그니처</label>
+            <label title="클래스 밖에서 정의한 멤버 함수 본문(.cpp)에서만 사용"><input type="checkbox" data-dep-kind="use" checked><span class="dep-swatch kind-use" aria-hidden="true"></span>구현에서 사용</label>
+            <label title="기반 클래스 (전체 클래스 구조 탭과 같은 관계)"><input type="checkbox" data-dep-kind="inheritance"><span class="dep-swatch kind-inheritance" aria-hidden="true"></span>상속</label>
+            <label title="std::hash·std::formatter 특수화와 .cpp 안 익명 네임스페이스의 보조 타입"><input type="checkbox" class="dep-aux"> 표준·내부 보조 타입 포함</label>
+          </div>
+        </div>
+        <div class="map-scale" role="group" aria-label="종속 관계도 배율">
+          <button type="button" data-action="out" aria-label="종속 관계도 축소" title="축소 (Ctrl+휠 아래)">−</button>
+          <output class="zoom-level" aria-live="polite">100%</output>
+          <button type="button" data-action="in" aria-label="종속 관계도 확대" title="확대 (Ctrl+휠 위)">+</button>
+          <button type="button" data-action="reset" title="100% 배율로 되돌립니다">100%</button>
+          <button type="button" data-action="fit" title="화면에 읽히는 너비로 맞춥니다">너비 맞춤</button>
+          <button type="button" data-action="all" title="가로·세로 모두 한 화면에 축소해 봅니다">전체 맞춤</button>
+        </div>
+        <span class="dep-key" title="끌어서 이동 · Ctrl+휠 확대·축소&#10;화살표 방향 = 의존 방향&#10;노드 선택 시 의존함(초록) / 의존받음(보라) 강조" style="font-size:11.5px;color:#94A3B8">ⓘ <span class="dep-key-out">의존함</span>/<span class="dep-key-in">의존받음</span></span>
+        <span class="pv-status" role="status" style="margin-left:auto"></span>
+      </div>
+      <div class="pv-split-body">
+        <div class="pv-canvas"><div class="empty">종속 관계를 불러오는 중…</div></div>
+        <section class="pv-detail" id="dependencyDetail" aria-label="선택한 클래스의 종속 관계와 근거" hidden></section>
+      </div>
+    </section>
+    <section id="runtimeView" class="project-view rt-workbench-root" aria-label="서버 실행별 객체·호출 기록" hidden>
+      <div class="rt-zone-a">
+        <div class="rt-context-row">
+          <label class="rt-run-pick"><span>서버 실행</span> <select class="runtime-process"><option>검색 중…</option></select></label>
+          <div class="rt-nav-group" role="group" aria-label="기록 구간 이동">
+            <button type="button" data-block="older" title="이전 이벤트 구간">◀ 이전</button>
+            <button type="button" data-block="newer" title="다음 이벤트 구간">다음 ▶</button>
+            <button type="button" data-block="latest" title="가장 최근 이벤트 구간으로 이동">⚡ 최신 따라가기</button>
+            <span class="rt-range-badge"></span>
+          </div>
+          <div class="spacer"></div>
+          <div class="rt-top-actions">
+            <button type="button" data-action="wide" aria-pressed="false" title="위쪽 이력과 왼쪽 파일 목록을 접고 전체 화면으로 봅니다">관계도 크게</button>
+            <button type="button" class="rt-ai-btn" data-ai-open="" title="현재 구간의 호출 흐름을 Markdown 트리 또는 Mermaid 시퀀스 다이어그램으로 복사합니다">AI 흐름 복사</button>
+          </div>
+        </div>
+        <div class="rt-minimap-row">
+          <div class="rt-minimap-track" role="slider" tabindex="0" aria-label="전체 실행 타임라인 미니맵" title="클릭하거나 드래그하여 원하는 이벤트 구간으로 이동">
+            <div class="rt-minimap-slice"></div>
+            <div class="rt-minimap-markers"></div>
+          </div>
+          <div class="rt-metrics pv-status" role="status"></div>
+        </div>
+      </div>
+      <div class="rt-workbench">
+        <aside class="rt-zone-b" aria-label="활성 객체 인스턴스 목록"></aside>
+        <div class="rt-zone-c runtime-map" aria-label="호출 흐름도 뷰포트"></div>
+        <aside class="rt-zone-d pv-detail" id="runtimeDetail" aria-label="선택한 호출 및 객체 상세" hidden></aside>
+      </div>
+      <div class="rt-ai-backdrop" hidden>
+        <div class="rt-ai-modal" role="dialog" aria-modal="true" aria-labelledby="rtAiTitle">
+          <header class="rt-ai-head">
+            <h3 id="rtAiTitle">AI 트레이스 컨텍스트 내보내기</h3>
+            <span class="rt-ai-token-badge">~0 tokens</span>
+            <div class="rt-ai-tabs" role="tablist">
+              <button type="button" role="tab" data-ai-format="tree" aria-selected="true">Markdown 트리</button>
+              <button type="button" role="tab" data-ai-format="mermaid" aria-selected="false">Mermaid 시퀀스</button>
+              <button type="button" role="tab" data-ai-format="json" aria-selected="false">JSON</button>
+            </div>
+            <button type="button" class="icon-btn" data-ai-close="" aria-label="닫기" title="닫기 (ESC)">×</button>
+          </header>
+          <div class="rt-ai-split">
+            <aside class="rt-ai-config">
+              <h4>압축 · 포맷 파라미터</h4>
+              <label class="rt-ai-opt">최대 호출 깊이
+                <select data-ai-opt="maxDepth">
+                  <option value="5">5 단계</option>
+                  <option value="8" selected>8 단계 (권장)</option>
+                  <option value="12">12 단계</option>
+                  <option value="99">제한 없음</option>
+                </select>
+              </label>
+              <label class="rt-ai-opt">소스 경로 표시
+                <select data-ai-opt="sourceStyle">
+                  <option value="short" selected>짧은 파일명 (ServerApp.cpp:91)</option>
+                  <option value="full">전체 경로</option>
+                  <option value="none">생략</option>
+                </select>
+              </label>
+              <label class="rt-ai-chk"><input type="checkbox" data-ai-opt="foldWorkers" checked> 반복 워커 스레드 병합</label>
+              <label class="rt-ai-chk"><input type="checkbox" data-ai-opt="hideBaseDtors" checked> 기반 소멸자 체인 축약</label>
+              <label class="rt-ai-opt">프롬프트 목적 프리셋
+                <select data-ai-opt="preset">
+                  <option value="none" selected>원본 컨텍스트만</option>
+                  <option value="warn">경고 원인 추적 요청</option>
+                  <option value="deadlock">데드락 · 스레드 경합 분석</option>
+                  <option value="destruct">소멸 순서 · 수명 검증</option>
+                </select>
+              </label>
+            </aside>
+            <div class="rt-ai-body">
+              <pre class="rt-ai-preview"></pre>
+            </div>
+          </div>
+          <footer class="rt-ai-foot">
+            <span class="rt-ai-meta"></span>
+            <span class="spacer"></span>
+            <button type="button" class="primary" data-ai-copy="">클립보드 복사</button>
+            <button type="button" data-ai-close="">닫기 (ESC)</button>
+          </footer>
+        </div>
+      </div>
+    </section>
+    <section id="protocolView" class="project-view" aria-label="Protocol Buffers 스키마와 패킷 정의" hidden>
+      <div class="pv-toolbar">
+        <label>파일 <select class="proto-file"><option value="">전체 .proto 파일</option></select></label>
+        <input type="search" class="proto-search" placeholder="패킷 번호 · 이름 · 메시지 · 필드 검색…" aria-label="프로토콜 검색">
+        <label style="font-size:11.5px;color:#94A3B8"><input type="checkbox" class="proto-hide-zero" checked> 0번(NONE) 숨김</label>
+        <span class="pv-status" role="status" style="margin-left:auto"></span>
+      </div>
+      <div class="pv-split-body">
+        <div class="pv-canvas proto-map"></div>
+        <section class="pv-detail" id="protocolDetail" aria-label="선택한 프로토콜 정의 상세" hidden></section>
+      </div>
+    </section>
+    <div id="diffHeader" class="diff-header"></div>
+    <div id="diffNotices" class="diff-notices"></div>
+    <div id="diffBody" class="diff-body"></div>
+  </section>
+</main>
+
+<!-- 하단 IDE 상태 막대 -->
+<nav id="statusLine" class="status-line" aria-label="현재 상황 요약"></nav>
+
+<!-- 빠른 이동 명령 팔레트 (Ctrl+K) -->
+<div id="cmdPaletteBackdrop" class="cmd-palette-backdrop" hidden>
+  <div class="cmd-palette" role="dialog" aria-modal="true" aria-label="빠른 이동 명령 팔레트">
+    <input id="cmdPaletteInput" type="search" placeholder="뷰 전환 · 패널 토글 · 기능 검색… (ESC 닫기)" autocomplete="off">
+    <div id="cmdPaletteList" class="cmd-palette-list"></div>
+  </div>
+</div>
+
+<!-- 노드 툴팁 -->
+<div id="tooltip" class="tooltip" hidden></div>
+
+<!-- 화면 아래 알림 -->
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+
+<!-- 기준 저장 모달 -->
+<div id="commitModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="commitTitle">
+    <div class="modal-head">
+      <h2 id="commitTitle">기준 저장 (Git 커밋)</h2>
+      <button id="commitClose" type="button" class="icon-btn" title="닫기">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-desc">커밋하지 않은 지금 작업 전체를 커밋 하나로 저장합니다. .gitignore에 적힌 파일은 들어가지 않습니다.</p>
+      <div id="previewBox" class="preview-box"></div>
+      <label for="commitMsg" class="field-label">메시지</label>
+      <textarea id="commitMsg" rows="4" spellcheck="false" placeholder="무엇을 바꿨는지 적으세요. 여러 줄도 됩니다. (Ctrl+Enter: 저장)"></textarea>
+      <div id="commitError" class="modal-error" hidden></div>
+    </div>
+    <div class="modal-foot">
+      <button id="previewReload" type="button">목록 다시 읽기</button>
+      <span class="spacer"></span>
+      <button id="commitCancel" type="button">취소</button>
+      <button id="commitSave" type="button" class="primary">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 저장소 열기: Electron에서는 window.prompt를 쓸 수 없어 작은 대화 상자를 둔다 -->
+<dialog id="openRepoDialog" class="open-repo-dialog">
+  <form method="dialog" id="openRepoForm">
+    <h3>Git 저장소 열기</h3>
+    <p class="dim">저장소 최상위 폴더(.git이 있는 곳)의 전체 경로를 붙여 넣으세요. C/C++·C#·Python·JS/TS·Java·Go·Rust 구조를 읽습니다.</p>
+    <input id="openRepoPath" type="text" spellcheck="false" autocomplete="off" placeholder="예: C:\work\my-app 또는 /home/me/my-app">
+    <label class="dim"><input id="openRepoRemember" type="checkbox" checked> 다음 실행에도 목록에 남기기</label>
+    <div class="open-repo-actions">
+      <button type="button" id="openRepoCancel">취소</button>
+      <button type="submit" class="primary" id="openRepoOk">열기</button>
+    </div>
+    <p id="openRepoError" class="open-repo-error" role="alert"></p>
+  </form>
+</dialog>
+<script src="/static/text-size.js"></script>
+<script src="/static/splitters.js"></script>
+<script src="/static/panzoom.js"></script>
+<script src="/static/class-graph.js"></script>
+<script src="/static/class-diagram.js"></script>
+<script src="/static/archive.js"></script>
+<script src="/static/history-detail.js"></script>
+<script src="/static/structure.js"></script>
+<script src="/static/dependency.js"></script>
+<script src="/static/runtime-model.js"></script>
+<script src="/static/runtime.js"></script>
+<script src="/static/protocol.js"></script>
+<script src="/static/hljs.min.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/tour.js"></script>
+</body>
+</html>

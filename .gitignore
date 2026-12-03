@@ -1,0 +1,11 @@
+/target/
+**/__pycache__/
+*.pyc
+.venv/
+node_modules/
+python/.cache/
+python/logs/
+python/screenshots/
+python/traces/
+python/config.local.json
+*.cpuprofile

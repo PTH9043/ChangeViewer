@@ -1,0 +1,168 @@
+# ChangeViewer
+
+**Open any code folder and see how it fits together: modules, imports, classes, call flow and your uncommitted changes.** It's a single executable. There's nothing to install and no setup to do.
+
+![ChangeViewer demo](docs/demo.gif)
+
+▶ [Full demo video (mp4)](docs/demo.mp4)
+
+[한국어 안내는 아래에 있어요 ↓](#한국어)
+
+---
+
+## Download and run
+
+1. Download `changeviewer-windows-x64.exe` from **[Releases](https://github.com/PTH9043/ChangeViewer/releases/latest)**. You don't need Python, Node.js, Git or a runtime.
+2. Double-click it. Your browser opens at `http://127.0.0.1:8765`.
+3. Pick a folder, or drag a folder onto the exe. Everything is detected automatically.
+
+Closing the console window quits ChangeViewer.
+
+> **Windows SmartScreen:** The exe isn't code-signed yet, so Windows may show *"Windows protected your PC"* the first time you run it. Click **More info → Run anyway**. You can also build it yourself from source (see below). The binary isn't packed or obfuscated, it doesn't modify itself, and it only listens on `127.0.0.1`.
+
+Command line:
+
+```text
+changeviewer [FOLDER] [--port N] [--no-browser]   open the viewer (optionally on a folder)
+changeviewer scan FOLDER [--json out.json]        one-shot scan, prints a summary
+changeviewer trace [--repo DIR] -- python app.py  record runtime calls (Python / Node.js)
+```
+
+## What it shows
+
+| Tab | What you get |
+|---|---|
+| **Overview** | Languages, detected build systems with ready-to-copy commands (CMake, MSBuild/dotnet, npm, Python, Cargo, Go, Maven, Gradle, Meson, Make), entry points, module/folder layout and external packages |
+| **Call flow** | A static call graph that starts from an entry point or any function you search for. You can show callees, callers or both, change the depth, and click any node to see its source |
+| **Dependencies** | A module-level import graph, plus a per-file list of imports and importers |
+| **Classes & functions** | A searchable inventory with base classes, methods and caller/callee counts |
+| **Changes** | Uncommitted files with syntax-highlighted diffs and the **functions your changes touch**, which link into the call graph |
+| **History** | Commits, with the files changed in each commit and their diffs |
+| **Runtime** | Calls observed during a real run, overlaid on the static graph |
+
+**Arrange it your way.** Both graphs can be edited by hand:
+
+- Drag a node to move it. Shift/Ctrl-click or Shift-drag a box to select several nodes, then drag them together. Connected lines follow.
+- Drag a line to bend it. This adds a waypoint. Drag waypoints to reroute, and double-click one to remove it.
+- Selecting a node highlights its lines and dims everything else. Wheel zooms, dragging the background pans, and **Fit** recenters.
+- **Auto layout** throws away your manual layout for that graph.
+- Layouts are saved per repository in the app data folder (`%LOCALAPPDATA%\ChangeViewer\layouts`), never inside your repository.
+- Every panel divider can be dragged, both vertical and horizontal ones (lists, graph, details, source, diffs). Sizes are remembered, and double-clicking a divider resets it.
+
+Supported languages: **C, C++, C#, Python, JavaScript, TypeScript/TSX, Java, Go, Rust**. Parsing uses tree-sitter grammars compiled into the binary.
+
+Git is optional. Any folder works. Changes and history appear when the folder is a Git repository, and they're read through the built-in libgit2, so you don't need git on PATH.
+
+## Runtime tracing (optional)
+
+Static call graphs can't see everything, so you can record a real run:
+
+```bash
+changeviewer trace --repo . -- python -m mypackage          # or: python script.py
+changeviewer trace --repo . -- node server.js
+```
+
+Afterwards, open the folder and go to **Runtime**. Pick a trace, and *runtime overlay* highlights the calls that actually happened in the call-flow graph.
+
+- **Python** uses `sys.monitoring` (3.12+) or `sys.setprofile` (older versions) inside a small wrapper script. It counts every call.
+- **Node.js** uses the built-in `--cpu-prof` profiler. Counts are CPU samples, so very short functions may not show up.
+- Tracing only launches your program through its own interpreter. Nothing is injected into, attached to or hooked into other processes.
+- Traces are saved under `%LOCALAPPDATA%\ChangeViewer\traces` (or `~/.local/share/changeviewer` on other systems). Set `CV_HOME` to change the location.
+
+## Limitations (please read)
+
+- **Static call graphs are approximate.** Calls are resolved by name using scope, `self`/`this`, imports and uniqueness. Some calls are missed or guessed:
+  - dynamic dispatch and virtual or interface calls
+  - reflection and `getattr` or `eval`
+  - callbacks and functions passed as values
+  - decorators and monkey-patching
+  - macros and templates
+  - generated code
+  
+  Method calls on an unknown receiver with very common names (`append`, `get`, `push_back`, `then`, …) are never guessed.
+  When a name matches several functions and there's nothing else to tell them apart, the call is skipped and counted as *ambiguous* in the Overview. Name-based guesses are drawn as dashed lines. Use runtime tracing to confirm what really happens.
+- JavaScript code built on prototypes or plain functions has no classes, so the class inventory can be empty. Call flow and imports still work.
+- Import resolution covers:
+  - relative JS/TS paths, but not `tsconfig` path aliases
+  - Python packages
+  - Java packages
+  - Go module paths
+  - Rust `mod`/`use crate::`
+  - quoted C/C++ includes
+  - C# namespaces
+  
+  Everything else is listed as an external package.
+- Generated, minified, vendored and dependency folders are skipped (`node_modules`, `target`, `build`, `dist`, `vendor`, …), as is anything in `.gitignore`. Scans stop after 20,000 files; you can change that with `CV_MAX_FILES`.
+- Tracing currently supports only Python and Node.js. Release builds are Windows x64 only for now. Other platforms can build from source.
+
+## Roadmap
+
+- Runtime traces for .NET (EventPipe), Java (JFR) and native code (ETW), all through OS- or runtime-sanctioned channels
+- Debug Adapter Protocol integration for step-level flow
+- `tsconfig` paths, CMake `compile_commands.json` includes and Python namespace packages
+- macOS and Linux release binaries, and code signing
+- AI-agent edit attribution (already available in the Python edition, see [`python/`](python/))
+
+## Build from source
+
+```bash
+# Rust 1.85+ with a C compiler (MSVC on Windows, gcc/clang elsewhere)
+cargo build --release
+./target/release/changeviewer
+```
+
+Dependency versions are pinned in `Cargo.lock`. `cargo test` runs the parser and resolver tests.
+
+<details><summary>Speed and memory (one example)</summary>
+
+These were measured on one Windows PC with warm file cache, using `changeviewer scan` against the old Python edition's structure scan. The Python edition does less work: it builds no call graph and no imports.
+
+| Repository | Rust edition | Old Python edition |
+|---|---|---|
+| flask (83 files) | 37 ms · 15 MB | 414 ms · 33 MB |
+| express | 36 ms · 18 MB | 432 ms · 31 MB |
+| nlohmann/json (C++) | 429 ms · 66 MB | 3.5 s · 78 MB |
+
+Details: [docs/benchmark.md](docs/benchmark.md).
+
+</details>
+
+## Contributing
+
+Issues and pull requests are welcome. Adding a language usually means adding a tree-sitter grammar crate and a few node-type cases in `src/scan.rs`. Please include a small test like the ones at the bottom of that file.
+
+## License
+
+MIT © 2026 PTH9043. The bundled highlight.js is BSD-3-Clause. See [LICENSE](LICENSE).
+
+---
+
+## 한국어
+
+**폴더 하나만 열면 그 코드가 어떻게 짜여 있는지 바로 보여 줘요.** 모듈, import 관계, 클래스, 호출 흐름, 커밋하지 않은 변경까지 한 화면에서 볼 수 있어요. 실행 파일 하나라 설치나 설정이 필요 없어요.
+
+### 받아서 실행하기
+
+1. **[Releases](https://github.com/PTH9043/ChangeViewer/releases/latest)**에서 `changeviewer-windows-x64.exe`를 받아요. Python, Node.js, Git 같은 건 없어도 돼요.
+2. 더블클릭하면 브라우저에 `http://127.0.0.1:8765`가 열려요.
+3. 폴더를 고르거나 exe 위에 폴더를 끌어다 놓으면 끝이에요. 언어, 빌드 시스템, 진입점, 모듈, 호출 흐름을 자동으로 찾아요.
+
+> **SmartScreen 안내:** 아직 코드 서명을 하지 않아서 처음 실행할 때 "Windows의 PC 보호" 창이 뜰 수 있어요. **추가 정보 → 실행**을 누르면 돼요. 직접 빌드해서 써도 되고요. 압축(packing)이나 난독화는 하지 않았고, `127.0.0.1`에서만 접속을 받아요.
+
+### 주요 기능
+
+- **개요**: 언어 비율, 자동 감지한 빌드 시스템과 복사해서 바로 쓸 수 있는 명령, 진입점, 모듈 구성, 외부 패키지를 보여 줘요.
+- **호출 흐름**: 진입점이나 검색한 함수에서 출발하는 정적 호출 그래프예요. 깊이와 방향(호출 대상 / 호출하는 곳 / 양쪽)을 바꿀 수 있고, 노드를 누르면 소스가 보여요.
+- **의존 관계**: 모듈 단위 import 그래프와, 파일별로 무엇을 import하고 누가 import하는지 보여 줘요.
+- **클래스·함수**: 검색할 수 있는 목록이에요. 상위 타입, 메서드, 호출 수가 함께 나와요.
+- **변경 사항 / 이력**: Git 변경과 diff를 보여 주고, **바뀐 함수**를 호출 흐름과 이어 줘요. 내장 libgit2를 써서 git을 따로 설치하지 않아도 돼요.
+- **직접 배치**: 노드를 끌어 옮길 수 있어요. Shift/Ctrl 클릭이나 Shift 드래그로 여러 개를 골라 함께 옮기면 연결선도 따라와요. 선을 끌면 꺾이고, 꺾은 점을 더블클릭하면 없어져요. 선택한 노드에 이어진 선만 강조돼요. **자동 배치**를 누르면 처음 배치로 돌아가요. 배치는 저장소별로 앱 데이터 폴더에 저장되고, 저장소 안에는 아무것도 쓰지 않아요.
+- **패널 크기 조절**: 모든 패널 경계선(세로·가로)을 끌어서 크기를 바꿀 수 있어요. 크기는 기억되고, 경계선을 더블클릭하면 원래대로 돌아가요.
+- **런타임**: `changeviewer trace -- python app.py` 또는 `-- node app.js`로 실행해 두면, 실제로 일어난 호출을 그래프 위에 겹쳐 보여 줘요. Python은 `sys.monitoring`/`sys.setprofile`, Node는 `--cpu-prof`처럼 공식 기능만 써요. 다른 프로세스에 주입하지 않아요.
+
+### 한계
+
+- 정적 호출 그래프는 근사치예요. 동적 디스패치, 리플렉션, 콜백, 매크로·템플릿, 생성 코드를 거치는 호출은 빠지거나 이름으로 추정될 수 있어요. 후보가 여러 개라 고를 수 없는 호출은 그래프에 넣지 않고 "모호함"으로 세어 둬요. 정확하게 확인하려면 런타임 추적을 함께 써 주세요.
+- 지금 런타임 추적은 Python과 Node.js만 돼요. 배포 바이너리도 아직 Windows x64용만 있어요.
+
+기여와 이슈는 언제든 환영해요. 라이선스는 MIT예요.
