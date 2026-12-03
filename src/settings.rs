@@ -10,9 +10,11 @@ pub struct Settings {
     pub editor: String,
     /// For "custom": program and arguments; {file} {line} {col} are replaced. Example: `subl {file}:{line}`
     pub editor_command: String,
+    /// Also resolve calls from library code into tests/, examples/, docs/, vendor/ folders (off by default).
+    pub resolve_aux: bool,
 }
 
-impl Default for Settings { fn default() -> Self { Settings { ai_attribution: false, editor: String::new(), editor_command: String::new() } } }
+impl Default for Settings { fn default() -> Self { Settings { ai_attribution: false, editor: String::new(), editor_command: String::new(), resolve_aux: false } } }
 
 fn path() -> std::path::PathBuf { crate::trace::data_dir().join("settings.json") }
 

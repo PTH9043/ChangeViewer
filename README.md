@@ -146,17 +146,15 @@ See also [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
 
 ## Limitations (please read)
 
-- **Static call graphs are approximate.** Calls are resolved by name using scope, `self`/`this`, imports and uniqueness. Some calls are missed or guessed:
-  - dynamic dispatch and virtual or interface calls
-  - reflection and `getattr` or `eval`
-  - callbacks and functions passed as values
-  - decorators and monkey-patching
-  - macros and templates
-  - generated code
-  
-  Method calls on an unknown receiver with very common names (`append`, `get`, `push_back`, `then`, …) are never guessed.
-  When a name matches several functions and there's nothing else to tell them apart, the call is skipped and counted as *ambiguous* in the Overview. Name-based guesses are drawn as dashed lines. Use runtime tracing to confirm what really happens.
-- JavaScript code built on prototypes or plain functions has no classes, so the class inventory and inheritance view can be empty (express is an example). Call flow and imports still work.
+- **Static call graphs are approximate.** Since 0.2.1 a method call is linked only when the receiver's type is known: `self`/`this`/`super`, a typed or constructed local, parameter or field, an import alias, a class name, a Kotlin extension receiver or a JS object that owns the method (`app.use`). `self.logger.debug(…)` therefore stays an external (logging) call instead of being linked to an unrelated `App.debug`. Bare calls follow scope: same file, imports, the same package (Go: always package-local), and only for C/C++ a unique global name.
+  - Calls whose receiver type can't be inferred are kept as **name-only guesses**. They are hidden by default (Overview shows how many); tick **name guesses** in Call flow, or pass `--guesses true` / `include_guesses`, to see them as dashed `?` edges.
+  - Example, test, benchmark, docs and vendor folders are not used as cross-file call targets for library code (they still link within themselves). Set `CV_RESOLVE_AUX=1` or `"resolve_aux": true` in settings to turn that off.
+  - Still missed or approximate: dynamic dispatch through interfaces with many implementations, reflection / `getattr` / `eval`, callbacks and functions passed as values, decorators and monkey-patching, C/C++ macros and templates, generated code, and untyped parameters (e.g. pytest fixtures, Python duck typing).
+  - Kotlin Multiplatform `expect`/`actual` copies and same-named classes in several source sets can be linked to a platform variant (the importer's own source set is preferred).
+  - Heavily macro-based C++ headers (e.g. nlohmann/json's single header) can attribute a method to the wrong enclosing class name; the target function itself is right.
+  - Functions imported inside another function (Python) are visible only to that function for receiver typing, but bare-name calls still see them file-wide.
+  - **Runtime fallback:** when a trace exists (`changeviewer trace …`), the call graph marks each edge `static`, `runtime-verified` or `runtime-only`, upgrades guesses the run actually made and drops guesses whose caller ran without making them. Without a trace, results are static only.
+- JavaScript prototype inheritance is detected from `util.inherits`, `Object.setPrototypeOf`, `Object.create(...)` into a variable or `X.prototype`, `__proto__` and `mixin/merge/extend/assign(target, X.prototype)`. Prototype changes of a single object inside a function (`Object.setPrototypeOf(req, app.request)`) are not counted as inheritance. JS methods assigned as `app.handle = function` are named `app.handle` (IDs changed in 0.2.1).
 - Inheritance is resolved by name: same file, then imported files, then the same folder. When several classes share a name, one is picked and the edge is marked as a guess. C++ templates (CRTP), Python metaclasses and mixins created at runtime aren't understood. Go interface satisfaction is inferred from method names only, not signatures. In Kotlin, `: Base` without `()` is treated as an interface unless the base class is in the folder.
 - Impact is static: callers come from the static call graph (same limits as above) and subclasses from the inheritance graph.
 - Build check runs real build commands, which can execute project code (tests, build scripts). Only run it on code you trust. MSBuild/C++ needs Visual Studio; Python only byte-compiles unless `pytest` is installed.
@@ -249,7 +247,7 @@ MIT © 2026 PTH9043. The bundled highlight.js is BSD-3-Clause. See [LICENSE](LIC
 
 ### 한계
 
-- 정적 호출 그래프는 근사치예요. 동적 디스패치, 리플렉션, 콜백, 매크로·템플릿, 생성 코드를 거치는 호출은 빠지거나 이름으로 추정될 수 있어요. 후보가 여러 개라 고를 수 없는 호출은 그래프에 넣지 않고 "모호함"으로 세어 둬요. 정확하게 확인하려면 런타임 추적을 함께 써 주세요.
+- 정적 호출 그래프는 근사치예요. 0.2.1부터는 받는 쪽 타입(self/this, 타입이 있거나 생성된 변수·필드, import, 클래스 이름)을 알 때만 메서드 호출을 연결해요. 그래서 `self.logger.debug(…)`를 엉뚱한 `App.debug`로 잇지 않아요. 타입을 모르는 호출은 "이름 추정"으로 따로 두고 기본으로 숨겨요(호출 흐름의 "이름 추정"을 켜면 점선으로 보여요). 예제·테스트·문서·vendor 폴더는 라이브러리 코드의 연결 대상에서 빼요(`CV_RESOLVE_AUX=1`로 끌 수 있어요). 동적 디스패치, 리플렉션, 콜백, 매크로·템플릿, 생성 코드, 타입 없는 매개변수(pytest fixture 등)를 거치는 호출은 여전히 빠질 수 있어요. 런타임 추적이 있으면 간선을 static / runtime-verified / runtime-only로 표시하고, 추정 호출을 확인하거나 지워요.
 - 상속 관계는 이름으로 찾아요. 같은 이름이 여러 개면 하나를 골라 "추정"으로 표시해요. AI 표시는 텍스트 일치 방식이라 같은 줄을 직접 다시 쳤어도 AI로 보일 수 있어요. 빌드 검사는 실제 빌드 명령(테스트·빌드 스크립트 포함)을 실행하니 믿을 수 있는 코드에만 써 주세요.
 - 지금 런타임 추적은 Python과 Node.js만 돼요. 배포 바이너리도 아직 Windows x64용만 있어요.
 

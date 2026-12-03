@@ -55,6 +55,7 @@
           <select id="flowDir"><option value="out" data-i18n="calls">calls →</option><option value="in" data-i18n="calledBy">← called by</option><option value="both" data-i18n="both">both</option></select></label>
         <label><span data-i18n="depth">Depth</span> <select id="flowDepth"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></label>
         <label class="chk"><input id="flowRuntime" type="checkbox"> <span data-i18n="runtimeOverlay">runtime overlay</span></label>
+        <label class="chk" title="Show calls matched by method name only (receiver type unknown)"><input id="flowGuesses" type="checkbox"> <span data-i18n="guesses">name guesses</span></label>
         <button id="flowFit" type="button" data-i18n="fit">Fit</button>
         <button id="flowReset" type="button" data-i18n="autoLayout">Auto layout</button>
         <span id="flowInfo" class="dim"></span>

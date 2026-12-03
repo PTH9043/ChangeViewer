@@ -21,8 +21,8 @@ const T = {
     entryPoints: 'Entry points', noEntries: 'No obvious entry point found. Showing the most connected functions instead.', topFns: 'Most connected functions',
     languages: 'Languages', buildSystems: 'Build systems (auto-detected)', noBuild: 'No build file found.', copy: 'Copy', copied: 'Copied',
     moduleLayout: 'Module / folder layout', module: 'Module', fns: 'functions', cls: 'classes', imports: 'Imports', importedBy: 'Imported by',
-    external: 'External packages', calls2: 'calls', resolved: 'resolved call edges', unresolved: 'unresolved / external calls', ambiguous: 'ambiguous (skipped)',
-    scanTime: 'Scan time', parser: 'Parser', limits: 'Static analysis: calls through dynamic dispatch, reflection, callbacks or generated code may be missing or guessed by name. Use the Runtime tab to confirm with real executions.',
+    external: 'External packages', calls2: 'calls', resolved: 'resolved call edges', unresolved: 'unresolved / external calls', ambiguous: 'ambiguous (skipped)', weakHidden: 'name-only guesses (hidden)',
+    scanTime: 'Scan time', parser: 'Parser', limits: 'Static analysis links a call only when the receiver type is known (self/this, typed or constructed variables, fields, imports). Name-only guesses are hidden; calls through dynamic dispatch, reflection or callbacks may be missing. Record a run (Runtime tab) to confirm or add them.',
     callers: 'Called by', callees: 'Calls', focus: 'Focus here', file: 'File', kind: 'Kind', klass: 'Class', line: 'Line', source: 'Source',
     notGit: 'This folder is not a Git repository, so there is no change list or history. Structure and flow still work.',
     clean: 'No uncommitted changes.', changedFns: 'Changed functions', selectFile: 'Select a file to see its diff.', selectCommit: 'Select a commit.',
@@ -49,7 +49,8 @@ const T = {
     aiToggle: 'Attribute lines to AI coding assistants', aiPrivacy: 'Reads the local session logs of Claude Code, Codex CLI and Gemini CLI on this computer (only entries for files inside the open folder; prompts are shown here and never leave this computer). Off by default.',
     aiSources: 'Log folders', aiEditsFound: 'AI edits found for this folder', editor: 'Editor', custom: 'Custom command', editorCmdHint: 'Custom: program and arguments, {file} and {line} are replaced. Started without a shell.', saved: 'Saved',
     kTab: 'tab', kCmd: 'command', kFn: 'function', kProject: 'project', closeTab: 'Close tab',
-    legendFlow: 'blue border = start · orange = changed · green = seen at runtime · dashed = name-based guess',
+    legendFlow: 'blue border = start · orange = changed · green = seen at runtime (runtime-verified) · dashed "?" = name-only guess (hidden unless "name guesses" is on or a trace confirms it)',
+    guesses: 'name guesses',
   },
   ko: {
     openFolder: '폴더 열기', rescan: '다시 분석', tabOverview: '개요', tabFlow: '호출 흐름', tabDeps: '의존 관계',
@@ -64,8 +65,8 @@ const T = {
     entryPoints: '진입점', noEntries: '뚜렷한 진입점을 찾지 못해서 연결이 많은 함수를 대신 보여 줘요.', topFns: '연결이 많은 함수',
     languages: '언어', buildSystems: '빌드 시스템 (자동 감지)', noBuild: '빌드 파일이 없어요.', copy: '복사', copied: '복사했어요',
     moduleLayout: '모듈 / 폴더 구성', module: '모듈', fns: '함수', cls: '클래스', imports: 'import', importedBy: '이 파일을 import',
-    external: '외부 패키지', calls2: '호출', resolved: '연결된 호출', unresolved: '외부·미해결 호출', ambiguous: '모호해서 제외',
-    scanTime: '분석 시간', parser: '파서', limits: '정적 분석 한계: 동적 디스패치, 리플렉션, 콜백, 생성 코드를 통한 호출은 빠지거나 이름으로 추정될 수 있어요. 런타임 탭에서 실제 실행으로 확인할 수 있어요.',
+    external: '외부 패키지', calls2: '호출', resolved: '연결된 호출', unresolved: '외부·미해결 호출', ambiguous: '모호해서 제외', weakHidden: '이름만 같은 추정(숨김)',
+    scanTime: '분석 시간', parser: '파서', limits: '정적 분석은 받는 쪽 타입을 알 때만 호출을 연결해요(self/this, 타입이 있거나 생성된 변수, 필드, import). 이름만 같은 추정은 숨기고, 동적 디스패치·리플렉션·콜백 호출은 빠질 수 있어요. 런타임 탭에서 실행을 기록하면 확인·보완돼요.',
     callers: '호출하는 곳', callees: '호출하는 대상', focus: '여기서 시작', file: '파일', kind: '종류', klass: '클래스', line: '줄', source: '소스',
     notGit: 'Git 저장소가 아니라서 변경 사항과 이력은 없어요. 구조와 흐름은 그대로 볼 수 있어요.',
     clean: '커밋하지 않은 변경이 없어요.', changedFns: '바뀐 함수', selectFile: '파일을 고르면 diff를 보여 줘요.', selectCommit: '커밋을 골라 주세요.',
@@ -92,7 +93,8 @@ const T = {
     aiToggle: 'AI 코딩 도구가 바꾼 줄 표시', aiPrivacy: '이 컴퓨터에 있는 Claude Code, Codex CLI, Gemini CLI 세션 로그를 읽어요 (열린 폴더 안 파일 기록만, 프롬프트는 여기서만 보이고 밖으로 나가지 않아요). 기본값은 꺼짐이에요.',
     aiSources: '로그 폴더', aiEditsFound: '개의 AI 수정 기록', editor: '에디터', custom: '직접 지정', editorCmdHint: '직접 지정: 프로그램과 인자, {file} {line} 이 바뀌어 들어가요. 셸 없이 실행해요.', saved: '저장했어요',
     kTab: '탭', kCmd: '명령', kFn: '함수', kProject: '프로젝트', closeTab: '탭 닫기',
-    legendFlow: '파란 테두리 = 시작점 · 주황 = 변경됨 · 초록 = 실행 중 관측 · 점선 = 이름 기반 추정',
+    legendFlow: '파란 테두리 = 시작점 · 주황 = 변경됨 · 초록 = 실행 중 관측(런타임 확인) · 점선 "?" = 이름만으로 추정한 호출 ("이름 추정"을 켜거나 추적 기록이 확인할 때만 표시)',
+    guesses: '이름 추정',
   },
 };
 let LANG = localStorage.getItem('cv.lang') || ((navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en');
@@ -205,6 +207,7 @@ function setTab(tab) {
   S.tab = tab;
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === tab);
   show('tab-' + tab);
+  if (!S.model) return; // no project open yet (welcome screen)
   ({ overview: renderOverview, flow: renderFlow, deps: renderDeps, inventory: renderInventory, inherit: renderInherit, changes: renderChanges, history: renderHistory, archive: renderArchive, runtime: renderRuntime })[tab]();
 }
 
@@ -216,6 +219,13 @@ async function loadModel() {
     if (!S.callees.has(c.from)) S.callees.set(c.from, []);
     if (!S.callers.has(c.to)) S.callers.set(c.to, []);
     S.callees.get(c.from).push(c); S.callers.get(c.to).push(c);
+  }
+  // low-confidence name guesses: shown only when "name guesses" is ticked or a runtime trace confirms them
+  S.wcallees = new Map(); S.wcallers = new Map();
+  for (const c of (m.weak_calls || [])) {
+    if (!S.wcallees.has(c.from)) S.wcallees.set(c.from, []);
+    if (!S.wcallers.has(c.to)) S.wcallers.set(c.to, []);
+    S.wcallees.get(c.from).push(c); S.wcallers.get(c.to).push(c);
   }
   S.modColor = m.modules.map((_, i) => PALETTE[i % PALETTE.length]);
   S.flowRoot = null; S.sel = null; S.trace = null; S.git = null; S.changed = new Set();
@@ -276,7 +286,7 @@ function renderOverview() {
       </div>
       <div class="box"><h3>${esc(t('external'))}</h3><div class="chips">${m.externals.map(([n, c]) => `<span class="chip blue" title="${c}">${esc(n)}</span>`).join('') || `<span class="dim">—</span>`}</div>
         <div class="kv" style="margin-top:12px">
-          <div>${esc(t('calls2'))}</div><div>${st.calls} ${esc(t('resolved'))} · ${st.unresolved_calls} ${esc(t('unresolved'))} · ${st.ambiguous_calls} ${esc(t('ambiguous'))}</div>
+          <div>${esc(t('calls2'))}</div><div>${st.calls} ${esc(t('resolved'))} · ${st.weak_calls || 0} ${esc(t('weakHidden'))} · ${st.unresolved_calls} ${esc(t('unresolved'))} · ${st.ambiguous_calls} ${esc(t('ambiguous'))}</div>
           <div>${esc(t('scanTime'))}</div><div>${st.scan_ms} ms (parse ${st.parse_ms} ms)${m.truncated ? ' · truncated' : ''}</div>
           <div>${esc(t('parser'))}</div><div>tree-sitter (built-in)</div>
         </div>
@@ -632,8 +642,18 @@ function drawFlow() {
   const layer = new Map([[root, 0]]);
   const nodes = [root], edges = [], seenE = new Set();
   const rt = traceEdges();
-  const out = (i) => { const arr = (S.callees.get(i) || []).map((c) => ({ from: c.from, to: c.to, how: c.how })); if (rt) for (const k of rt.keys()) { const [a, b] = k.split('>').map(Number); if (a === i && !arr.some((x) => x.to === b)) arr.push({ from: a, to: b, how: 'dynamic' }); } return arr; };
-  const inc = (i) => { const arr = (S.callers.get(i) || []).map((c) => ({ from: c.from, to: c.to, how: c.how })); if (rt) for (const k of rt.keys()) { const [a, b] = k.split('>').map(Number); if (b === i && !arr.some((x) => x.from === a)) arr.push({ from: a, to: b, how: 'dynamic' }); } return arr; };
+  const guesses = $('flowGuesses') && $('flowGuesses').checked;
+  const ran = traceHits();
+  // a guess is kept when the trace saw that exact call, dropped when the caller ran without making it
+  const keepWeak = (c) => (rt && rt.has(c.from + '>' + c.to)) || (guesses && !(rt && ran.has(c.from)));
+  const collect = (strong, weak, i, isOut) => {
+    const arr = (strong.get(i) || []).map((c) => ({ from: c.from, to: c.to, how: c.how }));
+    for (const c of (weak.get(i) || [])) if (keepWeak(c) && !arr.some((x) => x.from === c.from && x.to === c.to)) arr.push({ from: c.from, to: c.to, how: 'guess', weak: true });
+    if (rt) for (const k of rt.keys()) { const [a, b] = k.split('>').map(Number); if ((isOut ? a : b) === i && !arr.some((x) => x.from === a && x.to === b)) arr.push({ from: a, to: b, how: 'dynamic' }); }
+    return arr;
+  };
+  const out = (i) => collect(S.callees, S.wcallees, i, true);
+  const inc = (i) => collect(S.callers, S.wcallers, i, false);
   let truncated = false;
   const bfs = (sign, next) => {
     let frontier = [root];
@@ -660,7 +680,7 @@ function drawFlow() {
   });
   const edgeObjs = edges.filter((e) => layer.has(e.from) && layer.has(e.to)).map((e) => {
     const c = rt && rt.get(e.from + '>' + e.to);
-    return { from: e.from, to: e.to, cls: e.how === 'dynamic' ? 'dynamic' : c ? 'runtime' : (e.how === 'unique' ? 'guess' : ''), label: c ? '×' + c : '' };
+    return { from: e.from, to: e.to, cls: e.how === 'dynamic' ? 'dynamic' : c ? 'runtime' : (e.weak ? 'guess' : ''), label: c ? '×' + c : (e.weak ? '?' : '') };
   });
   const { xy, width, height } = layered(nodeObjs, edgeObjs, layer);
   drawGraph($('flowSvg'), nodeObjs, edgeObjs, xy, { view: 'flow:' + fnKey(root), keyOf: fnKey, selected: S.sel ?? root, onClick: (id) => { S.sel = id; showFnDetail(id, $('flowDetail'), true); } });
@@ -1313,7 +1333,7 @@ function wire() {
   $('rescanBtn').onclick = async () => { await api('/api/rescan', { method: 'POST', body: '{}' }); await waitScan(); };
   for (const b of $('tabs').querySelectorAll('button')) b.onclick = () => setTab(b.dataset.tab);
   $('flowSearch').oninput = renderFlowList;
-  $('flowDir').onchange = $('flowDepth').onchange = $('flowRuntime').onchange = drawFlow;
+  $('flowDir').onchange = $('flowDepth').onchange = $('flowRuntime').onchange = $('flowGuesses').onchange = drawFlow;
   $('flowFit').onclick = () => $('flowSvg')._fit && $('flowSvg')._fit();
   $('depsFit').onclick = () => $('depsSvg')._fit && $('depsSvg')._fit();
   $('flowReset').onclick = () => resetLayout($('flowSvg'), drawFlow);
@@ -1355,6 +1375,6 @@ async function init() {
   const st = await api('/api/state');
   if (st.root) { $('repoName').textContent = st.root; await waitScan(); } else show('empty');
 }
-window.CV = { S, setTab, openFolder, openPalette, openBuild, runBuild, openSettings, openBaseline, renderChanges, drawInherit, moveCaret, fakeDrag, tap, centerOf, caret, caption: (h) => { const c = $('caption'); if (!h) { c.hidden = true; return; } c.innerHTML = h; c.hidden = false; } };
+window.CV = { S, setTab, drawFlow, layered, loadModel, openFolder, openPalette, openBuild, runBuild, openSettings, openBaseline, renderChanges, drawInherit, moveCaret, fakeDrag, tap, centerOf, caret, caption: (h) => { const c = $('caption'); if (!h) { c.hidden = true; return; } c.innerHTML = h; c.hidden = false; } };
 init().catch((e) => { show('empty'); toast(e.message); });
 })();

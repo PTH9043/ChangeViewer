@@ -27,7 +27,7 @@ pub fn overview(c: &Ctx) -> Value {
         "languages": m.languages.iter().map(|(l, n)| json!({"lang": l, "files": n})).collect::<Vec<_>>(),
         "build": m.build.iter().map(|b| json!({"tool": b.tool, "file": b.file, "commands": b.commands})).collect::<Vec<_>>(),
         "stats": {"files": m.stats.files, "lines": m.stats.lines, "classes": m.stats.classes, "functions": m.stats.functions,
-            "file_imports": m.stats.file_edges, "call_edges": m.stats.calls, "ambiguous_calls": m.stats.ambiguous_calls,
+            "file_imports": m.stats.file_edges, "call_edges": m.stats.calls, "guessed_calls_hidden": m.stats.weak_calls, "ambiguous_calls": m.stats.ambiguous_calls,
             "inheritance_edges": c.inh.edges.len(), "scan_ms": m.stats.parse_ms},
         "entries": m.entries.iter().take(20).map(|e| { let mut v = fref(m, e.func); v["reason"] = json!(e.reason); v }).collect::<Vec<_>>(),
         "modules": m.modules.iter().map(|d| json!({"name": d.name, "files": d.files, "lines": d.lines, "classes": d.classes, "functions": d.funcs})).collect::<Vec<_>>(),
@@ -122,13 +122,31 @@ pub fn inheritance(c: &Ctx, focus: &str, depth: usize, limit: usize) -> Result<V
     Ok(json!({"schema": SCHEMA, "focus": focus, "nodes": nodes, "edges": edges, "total_edges": inh.edges.len(), "external_bases": inh.external_bases}))
 }
 
-pub fn callgraph(c: &Ctx, symbol: &str, direction: &str, depth: usize, limit: usize) -> Result<Value, String> {
+/// Call graph around a symbol. Static edges are labelled `evidence: "static"`; when a runtime trace of this folder exists
+/// (`changeviewer trace`), edges seen at runtime become `"runtime-verified"`, calls only seen at runtime are added as
+/// `"runtime-only"`, low-confidence name guesses are kept only when the trace confirms them, and guesses from a
+/// function that ran without making that call are dropped. `include_guesses` also returns unconfirmed guesses.
+pub fn callgraph(c: &Ctx, symbol: &str, direction: &str, depth: usize, limit: usize, include_guesses: bool) -> Result<Value, String> {
     let m = c.m;
     let starts = find_funcs(m, symbol);
     if starts.is_empty() { return Err(format!("function not found: {symbol}")); }
+    let ev = trace::evidence(c.root, m);
     let mut out_e: HashMap<usize, Vec<usize>> = HashMap::new(); let mut in_e: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut how: HashMap<(usize, usize), &str> = HashMap::new();
-    for e in &m.calls { out_e.entry(e.from).or_default().push(e.to); in_e.entry(e.to).or_default().push(e.from); how.insert((e.from, e.to), e.how); }
+    // (how, evidence)
+    let mut how: HashMap<(usize, usize), (&str, &str)> = HashMap::new();
+    let mut add = |a: usize, b: usize, h: &'static str, e: &'static str, how: &mut HashMap<(usize, usize), (&'static str, &'static str)>| {
+        if how.contains_key(&(a, b)) { return; }
+        out_e.entry(a).or_default().push(b); in_e.entry(b).or_default().push(a); how.insert((a, b), (h, e));
+    };
+    let (mut guesses_dropped, mut guesses_confirmed) = (0usize, 0usize);
+    for e in &m.calls { add(e.from, e.to, e.how, if ev.edges.contains_key(&(e.from, e.to)) { "runtime-verified" } else { "static" }, &mut how); }
+    for e in &m.weak_calls {
+        if ev.edges.contains_key(&(e.from, e.to)) { guesses_confirmed += 1; add(e.from, e.to, e.how, "runtime-verified", &mut how); }
+        else if ev.ran.contains(&e.from) { guesses_dropped += 1; }
+        else if include_guesses { add(e.from, e.to, e.how, "guess", &mut how); }
+    }
+    let mut runtime_only = 0usize;
+    for &(a, b) in ev.edges.keys() { if !how.contains_key(&(a, b)) { runtime_only += 1; add(a, b, "runtime", "runtime-only", &mut how); } }
     let mut seen: HashSet<usize> = starts.iter().copied().collect();
     let mut order: Vec<usize> = starts.clone();
     let mut edges: HashSet<(usize, usize)> = HashSet::new();
@@ -138,19 +156,27 @@ pub fn callgraph(c: &Ctx, symbol: &str, direction: &str, depth: usize, limit: us
         let mut q: VecDeque<(usize, usize)> = starts.iter().map(|&s| (s, 0)).collect();
         while let Some((n, d)) = q.pop_front() {
             if d >= depth { continue; }
-            for &x in map.get(&n).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let mut next: Vec<usize> = map.get(&n).cloned().unwrap_or_default();
+            next.sort(); next.dedup();
+            for x in next {
                 edges.insert(if fwd { (n, x) } else { (x, n) });
                 if seen.insert(x) { if order.len() >= limit { truncated = true; continue; } order.push(x); q.push_back((x, d + 1)); }
             }
         }
     }
     let set: HashSet<usize> = order.iter().copied().collect();
-    let mut ev: Vec<(usize, usize)> = edges.into_iter().filter(|(a, b)| set.contains(a) && set.contains(b)).collect();
-    ev.sort();
+    let mut ev_list: Vec<(usize, usize)> = edges.into_iter().filter(|(a, b)| set.contains(a) && set.contains(b)).collect();
+    ev_list.sort();
     Ok(json!({"schema": SCHEMA, "roots": starts.iter().map(|&s| func_id(m, s)).collect::<Vec<_>>(), "direction": direction, "depth": depth,
         "nodes": order.iter().map(|&i| fref(m, i)).collect::<Vec<_>>(),
-        "edges": ev.iter().map(|(a, b)| json!({"from": func_id(m, *a), "to": func_id(m, *b), "how": how.get(&(*a, *b)).copied().unwrap_or("")})).collect::<Vec<_>>(),
-        "truncated": truncated, "note": "static analysis: dynamic dispatch, reflection and callbacks may be missing"}))
+        "edges": ev_list.iter().map(|(a, b)| { let (h, e) = how.get(&(*a, *b)).copied().unwrap_or(("", "static"));
+            let mut v = json!({"from": func_id(m, *a), "to": func_id(m, *b), "how": h, "evidence": e});
+            if e.starts_with("runtime") { v["verified"] = json!(true); v["runtime_count"] = json!(ev.edges.get(&(*a, *b)).copied().unwrap_or(0)); }
+            v }).collect::<Vec<_>>(),
+        "truncated": truncated,
+        "runtime": {"traces": ev.traces, "runtime_only_edges": runtime_only, "guesses_confirmed": guesses_confirmed, "guesses_dropped": guesses_dropped},
+        "note": if ev.traces > 0 { "static analysis merged with recorded runtime traces (evidence: static | runtime-verified | runtime-only | guess)" }
+                else { "static analysis only (no runtime trace recorded); dynamic dispatch, reflection and callbacks may be missing. Record one with `changeviewer trace`." }}))
 }
 
 pub fn deps(c: &Ctx, level: &str, file: &str, limit: usize) -> Value {

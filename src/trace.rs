@@ -1,6 +1,6 @@
 //! Runtime tracing through launch wrappers only (no injection, no hooking of other processes):
 //! Python: sys.monitoring / sys.setprofile wrapper script. Node.js: the built-in `--cpu-prof` profiler.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -81,17 +81,21 @@ pub fn run(repo: &Path, cmd: &[String]) -> i32 {
         let _ = std::fs::create_dir_all(&prof_dir);
         let st = Command::new(&program).arg("--cpu-prof").arg(format!("--cpu-prof-dir={}", prof_dir.display())).args(&rest).status();
         let started = stamp;
-        let mut converted = false;
+        // one .cpuprofile per Node process (child processes and workers write their own): merge them all
+        let mut acc = CpuAcc::default();
+        let mut n_prof = 0;
         if let Ok(rd) = std::fs::read_dir(&prof_dir) {
-            for e in rd.flatten() {
-                if e.path().extension().map(|x| x == "cpuprofile").unwrap_or(false) {
-                    if let Some(v) = std::fs::read_to_string(e.path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
-                        let data = convert_cpuprofile(&v, &repo, &rest.join(" "), started);
-                        converted = std::fs::write(&out, serde_json::to_string(&data).unwrap_or_default()).is_ok();
-                    }
-                }
+            let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "cpuprofile").unwrap_or(false)).collect();
+            paths.sort();
+            for p in paths {
+                let tc = std::time::Instant::now();
+                let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                let parsed = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<CpuProfile>(&b).ok());
+                if let Some(prof) = parsed { acc.add(&prof, &repo); n_prof += 1; }
+                if std::env::var_os("CV_PROFILE").is_some() { eprintln!("[profile] cpuprofile {size} bytes -> converted in {}ms", tc.elapsed().as_millis()); }
             }
         }
+        let converted = n_prof > 0 && std::fs::write(&out, serde_json::to_string(&acc.finish(&rest.join(" "), started, n_prof)).unwrap_or_default()).is_ok();
         let _ = std::fs::remove_dir_all(&prof_dir);
         if !converted && st.is_ok() { eprintln!("no CPU profile was written (did the program exit normally?)"); }
         st
@@ -130,51 +134,118 @@ fn url_to_rel(url: &str, root: &Path) -> Option<String> {
     }
 }
 
-fn convert_cpuprofile(v: &Value, root: &Path, command: &str, started: u128) -> Value {
-    let empty = vec![];
-    let nodes = v.get("nodes").and_then(|n| n.as_array()).unwrap_or(&empty);
-    struct N { file: Option<String>, name: String, line: u64, hits: u64, children: Vec<u64> }
-    let mut map: HashMap<u64, N> = HashMap::new();
-    for n in nodes {
-        let id = n["id"].as_u64().unwrap_or(0);
-        let cf = &n["callFrame"];
-        let file = cf["url"].as_str().and_then(|u| url_to_rel(u, root));
-        let name = cf["functionName"].as_str().unwrap_or("").to_string();
-        let line = cf["lineNumber"].as_i64().unwrap_or(-1) + 1;
-        let children = n["children"].as_array().map(|c| c.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default();
-        map.insert(id, N { file, name: if name.is_empty() { "(anonymous)".into() } else { name }, line: line.max(0) as u64, hits: n["hitCount"].as_u64().unwrap_or(0), children });
-    }
-    let mut parent: HashMap<u64, u64> = HashMap::new();
-    for (id, n) in &map { for c in &n.children { parent.insert(*c, *id); } }
-    #[derive(Serialize, Hash, PartialEq, Eq, Clone)]
-    struct F { file: String, name: String, line: u64 }
-    let key = |n: &N| F { file: n.file.clone().unwrap_or_default(), name: n.name.clone(), line: n.line };
-    let mut edges: HashMap<(F, F), u64> = HashMap::new();
-    let mut funcs: HashMap<F, u64> = HashMap::new();
-    for (id, n) in &map {
-        if n.file.is_none() { continue; }
-        *funcs.entry(key(n)).or_default() += n.hits.max(1);
-        // nearest ancestor inside the repository
-        let mut cur = parent.get(id).copied();
-        let mut hops = 0;
-        while let Some(pid) = cur {
-            if hops > 200 { break; }
-            let pn = &map[&pid];
-            if pn.file.is_some() {
-                let k = (key(pn), key(n));
-                if k.0 != k.1 { *edges.entry(k).or_default() += n.hits.max(1); }
-                break;
+/// Typed view of a V8 `.cpuprofile`; `samples`/`timeDeltas` (the largest arrays) are skipped without being materialised.
+#[derive(Deserialize)]
+struct CpuProfile {
+    #[serde(default)] nodes: Vec<CpuNode>,
+    #[serde(default, rename = "startTime")] start_time: f64,
+    #[serde(default, rename = "endTime")] end_time: f64,
+}
+#[derive(Deserialize)]
+struct CpuNode {
+    id: u64,
+    #[serde(rename = "callFrame")] call_frame: CallFrame,
+    #[serde(default, rename = "hitCount")] hit_count: u64,
+    #[serde(default)] children: Vec<u64>,
+}
+#[derive(Deserialize)]
+struct CallFrame {
+    #[serde(default, rename = "functionName")] function_name: String,
+    #[serde(default)] url: String,
+    #[serde(default = "minus_one", rename = "lineNumber")] line_number: i64,
+}
+fn minus_one() -> i64 { -1 }
+
+#[derive(Serialize, Hash, PartialEq, Eq, Clone)]
+struct TraceFn { file: String, name: String, line: u64 }
+
+/// Accumulates caller->callee counts (nearest in-repository ancestor) over one or more CPU profiles.
+#[derive(Default)]
+struct CpuAcc { edges: HashMap<(TraceFn, TraceFn), u64>, funcs: HashMap<TraceFn, u64>, duration_us: f64 }
+
+impl CpuAcc {
+    fn add(&mut self, v: &CpuProfile, root: &Path) {
+        self.duration_us += (v.end_time - v.start_time).max(0.0);
+        // url -> repo-relative path, computed once per distinct script
+        let mut rel: HashMap<&str, Option<String>> = HashMap::new();
+        let mut idx: HashMap<u64, usize> = HashMap::with_capacity(v.nodes.len());
+        for (i, n) in v.nodes.iter().enumerate() { idx.insert(n.id, i); }
+        let keys: Vec<Option<TraceFn>> = v.nodes.iter().map(|n| {
+            let cf = &n.call_frame;
+            let file = rel.entry(cf.url.as_str()).or_insert_with(|| if cf.url.is_empty() { None } else { url_to_rel(&cf.url, root) }).clone()?;
+            let name = if cf.function_name.is_empty() { "(anonymous)".to_string() } else { cf.function_name.clone() };
+            Some(TraceFn { file, name, line: (cf.line_number + 1).max(0) as u64 })
+        }).collect();
+        let mut parent: Vec<Option<usize>> = vec![None; v.nodes.len()];
+        for (i, n) in v.nodes.iter().enumerate() { for c in &n.children { if let Some(&ci) = idx.get(c) { parent[ci] = Some(i); } } }
+        for (i, n) in v.nodes.iter().enumerate() {
+            let Some(k) = &keys[i] else { continue };
+            let hits = n.hit_count.max(1);
+            *self.funcs.entry(k.clone()).or_default() += hits;
+            // nearest ancestor inside the repository
+            let mut cur = parent[i];
+            let mut hops = 0;
+            while let Some(p) = cur {
+                if hops > 200 { break; }
+                if let Some(pk) = &keys[p] {
+                    if pk != k { *self.edges.entry((pk.clone(), k.clone())).or_default() += hits; }
+                    break;
+                }
+                cur = parent[p];
+                hops += 1;
             }
-            cur = parent.get(&pid).copied();
-            hops += 1;
         }
     }
-    json!({
-        "kind": "node", "mode": "--cpu-prof (sampling)", "command": command, "started": started as u64,
-        "duration_ms": ((v["endTime"].as_f64().unwrap_or(0.0) - v["startTime"].as_f64().unwrap_or(0.0)) / 1000.0) as u64,
-        "edges": edges.into_iter().map(|((a, b), c)| json!({"caller": a, "callee": b, "count": c})).collect::<Vec<_>>(),
-        "functions": funcs.into_iter().map(|(f, c)| json!({"file": f.file, "name": f.name, "line": f.line, "count": c})).collect::<Vec<_>>(),
-    })
+    fn finish(self, command: &str, started: u128, profiles: usize) -> Value {
+        json!({
+            "kind": "node", "mode": "--cpu-prof (sampling)", "command": command, "started": started as u64,
+            "duration_ms": (self.duration_us / 1000.0) as u64, "profiles": profiles,
+            "edges": self.edges.into_iter().map(|((a, b), c)| json!({"caller": a, "callee": b, "count": c})).collect::<Vec<_>>(),
+            "functions": self.funcs.into_iter().map(|(f, c)| json!({"file": f.file, "name": f.name, "line": f.line, "count": c})).collect::<Vec<_>>(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod cpuprofile_tests {
+    use super::*;
+    #[test]
+    fn nearest_repo_ancestor_and_merge() {
+        let root = std::env::temp_dir().join(format!("cv-cpu-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let url = |f: &str| format!("file://{}/{f}", root.display());
+        let prof = |a: &str| serde_json::from_value::<CpuProfile>(json!({"startTime": 0, "endTime": 2000, "samples": [1,2,3], "timeDeltas": [1,1,1], "nodes": [
+            {"id": 1, "callFrame": {"functionName": "(root)", "url": "", "lineNumber": -1}, "children": [2]},
+            {"id": 2, "callFrame": {"functionName": a, "url": url("a.js"), "lineNumber": 0}, "hitCount": 2, "children": [3]},
+            {"id": 3, "callFrame": {"functionName": "inner", "url": "node:internal/x", "lineNumber": 4}, "children": [4]},
+            {"id": 4, "callFrame": {"functionName": "b", "url": url("b.js"), "lineNumber": 9}, "hitCount": 5}
+        ]})).unwrap();
+        let mut acc = CpuAcc::default();
+        acc.add(&prof("a"), &root);
+        acc.add(&prof("a"), &root);
+        let v = acc.finish("node a.js", 0, 2);
+        let _ = std::fs::remove_dir_all(&root);
+        let e = v["edges"].as_array().unwrap();
+        assert_eq!(e.len(), 1, "{v}");
+        assert_eq!(e[0]["caller"]["name"], "a"); assert_eq!(e[0]["callee"]["name"], "b"); assert_eq!(e[0]["callee"]["line"], 10);
+        assert_eq!(e[0]["count"], 10, "merged over both profiles");
+        assert_eq!(v["duration_ms"], 4);
+    }
+    /// `CV_BENCH_PROF=file.cpuprofile cargo test --release bench_cpuprofile -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_cpuprofile() {
+        let p = std::env::var("CV_BENCH_PROF").expect("CV_BENCH_PROF");
+        let t = std::time::Instant::now();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let dyn_ms = t.elapsed().as_secs_f64() * 1e3;
+        let t = std::time::Instant::now();
+        let prof: CpuProfile = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        let mut acc = CpuAcc::default(); acc.add(&prof, Path::new("/tmp/tracebig"));
+        let out = acc.finish("x", 0, 1);
+        let typed_ms = t.elapsed().as_secs_f64() * 1e3;
+        println!("BENCH nodes={} dynamic Value parse only={dyn_ms:.1}ms typed parse+convert={typed_ms:.1}ms edges={}", v["nodes"].as_array().map(|a| a.len()).unwrap_or(0), out["edges"].as_array().unwrap().len());
+    }
 }
 
 pub fn list(root: &Path) -> Vec<Value> {
@@ -195,4 +266,47 @@ pub fn list(root: &Path) -> Vec<Value> {
 pub fn load(root: &Path, id: &str) -> Option<Value> {
     if id.contains('/') || id.contains('\\') || id.contains("..") || !id.starts_with("trace-") { return None; }
     std::fs::read_to_string(traces_dir(root).join(id)).ok().and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// Map a recorded function (file, name, line) onto a function index of the scan model.
+pub fn finder(m: &crate::scan::Model) -> impl Fn(&Value) -> Option<usize> + '_ {
+    let file_idx: HashMap<&str, usize> = m.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
+    let mut by_file: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, f) in m.funcs.iter().enumerate() { by_file.entry(f.file).or_default().push(i); }
+    move |f: &Value| -> Option<usize> {
+        let fi = *file_idx.get(f["file"].as_str()?)?;
+        let cands = by_file.get(&fi)?;
+        let name = f["name"].as_str().unwrap_or("");
+        let line = f["line"].as_u64().unwrap_or(0) as i64;
+        if name == "<module>" || ((name == "(anonymous)" || name.is_empty()) && line <= 1) {
+            return cands.iter().copied().find(|&i| m.funcs[i].kind == "module");
+        }
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let named: Vec<usize> = cands.iter().copied().filter(|&i| m.funcs[i].name == short && m.funcs[i].kind != "module").collect();
+        let pool: Vec<usize> = if named.is_empty() { cands.iter().copied().filter(|&i| m.funcs[i].kind != "module").collect() } else { named };
+        let best = pool.into_iter().min_by_key(|&i| (m.funcs[i].line as i64 - line).abs())?;
+        if (m.funcs[best].line as i64 - line).abs() <= if m.funcs[best].name == short { 400 } else { 3 } { Some(best) } else { None }
+    }
+}
+
+/// Runtime evidence from every recorded trace of this folder (newest 20): observed caller->callee pairs with counts,
+/// and the set of functions that ran at all (a static guess from a function that ran but never made that call is dropped).
+#[derive(Default)]
+pub struct Evidence { pub edges: HashMap<(usize, usize), u64>, pub ran: std::collections::HashSet<usize>, pub traces: usize }
+
+pub fn evidence(root: &Path, m: &crate::scan::Model) -> Evidence {
+    let mut ev = Evidence::default();
+    let find = finder(m);
+    for meta in list(root).into_iter().take(20) {
+        let Some(t) = load(root, meta["id"].as_str().unwrap_or("")) else { continue };
+        ev.traces += 1;
+        for e in t["edges"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+            if let (Some(a), Some(b)) = (find(&e["caller"]), find(&e["callee"])) {
+                *ev.edges.entry((a, b)).or_default() += e["count"].as_u64().unwrap_or(1);
+                ev.ran.insert(a); ev.ran.insert(b);
+            }
+        }
+        for f in t["functions"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) { if let Some(i) = find(f) { ev.ran.insert(i); } }
+    }
+    ev
 }

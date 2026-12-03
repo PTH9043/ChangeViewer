@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tree_sitter::{Node, Parser};
 
+#[path = "resolve.rs"]
+mod resolve;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Lang { Python, JavaScript, TypeScript, Tsx, Java, Go, Rust, C, Cpp, CSharp, Kotlin }
 
@@ -138,6 +141,7 @@ pub struct Stats {
     pub calls: u32,
     pub unresolved_calls: u32,
     pub ambiguous_calls: u32,
+    pub weak_calls: u32,
     pub file_edges: u32,
     pub skipped_files: u32,
     pub scan_ms: u64,
@@ -158,6 +162,8 @@ pub struct Model {
     pub funcs: Vec<Func>,
     pub classes: Vec<Class>,
     pub calls: Vec<Call>,
+    /// Low-confidence guesses (receiver type unknown, matched by method name only). Hidden unless asked for or confirmed at runtime.
+    pub weak_calls: Vec<Call>,
     pub entries: Vec<Entry>,
     pub stats: Stats,
     pub truncated: bool,
@@ -166,8 +172,8 @@ pub struct Model {
 // ------------------------------------------------------------------ per-file extraction
 
 #[allow(dead_code)]
-struct RawImport { spec: String, names: Vec<String>, line: u32 }
-struct RawCall { caller: usize, name: String, recv: Option<String>, line: u32, ctor: bool }
+struct RawImport { spec: String, names: Vec<String>, line: u32, alias: Option<String> }
+struct RawCall { caller: usize, name: String, recv: Option<String>, line: u32, ctor: bool, scoped: bool }
 struct RawClass { name: String, kind: String, line: u32, end: u32, bases: Vec<(String, &'static str)>, members: Vec<String> }
 struct RawFunc { name: String, class: Option<String>, line: u32, end: u32, kind: &'static str }
 
@@ -181,7 +187,21 @@ struct Parsed {
     calls: Vec<RawCall>,
     impls: Vec<(String, String)>, // (type, trait)
     packages: Vec<String>,
+    /// (function index, variable, type expression) for parameters and locals; "=call:f" / "=new:T" = result of a call
+    binds: Vec<(usize, String, String)>,
+    /// (class, field, type expression)
+    fields: Vec<(String, String, String)>,
+    /// (function index, declared return type)
+    rets: Vec<(usize, String)>,
+    /// JS prototype chains and mixins: (child, parent, rel)
+    proto: Vec<(String, String, &'static str)>,
+    /// JS objects/prototype functions that own methods (`app.use = function`, `View.prototype.render = ...`)
+    owners: Vec<(String, u32, &'static str)>,
     main_guard: bool,
+    /// Python names imported inside a function body: (function index, local name) — visible only there
+    local_imports: Vec<(usize, String, u32)>,
+    /// Kotlin extension functions `fun Buffer.x()`: (function index, receiver type) — the implicit `this`
+    ext_recv: Vec<(usize, String)>,
     errors: bool,
 }
 
@@ -238,13 +258,23 @@ fn callee(n: Node, src: &[u8], depth: u32) -> Option<(String, Option<String>)> {
         "generic_type" | "generic_name" | "generic_function" => None,
         _ => None,
     };
+    if k == "navigation_expression" {
+        // Kotlin `a.b.c` (no field names): last child is the member, everything before it the receiver
+        let cnt = n.named_child_count();
+        let target = n.named_child(cnt.checked_sub(1)? as _)?;
+        let recv = if cnt >= 2 { n.named_child(0).map(|r| text(r, src).to_string()).map(|r| if r.len() <= 60 { r } else { "(…)".to_string() }) } else { None };
+        let (name, _) = callee(target, src, depth + 1)?;
+        return Some((name, recv));
+    }
     if let Some(f) = field {
         let target = n.child_by_field_name(f)?;
         let recv = ["object", "operand", "argument", "expression", "path", "scope", "value"].iter()
             .find_map(|o| n.child_by_field_name(o))
             .map(|r| text(r, src).to_string())
-            .filter(|r| r.len() <= 40);
-        let (name, _) = callee(target, src, depth + 1)?;
+            .map(|r| if r.len() <= 60 { r } else { "(…)".to_string() });
+        let (name, inner) = callee(target, src, depth + 1)?;
+        // C++ `detail::parse_error::create`: the closest qualifier (`parse_error`) is the receiver, not the namespace
+        let recv = if k == "qualified_identifier" && inner.is_some() { inner } else { recv };
         return Some((name, recv));
     }
     match k {
@@ -357,7 +387,7 @@ fn js_assigned_name(n: Node, src: &[u8]) -> Option<String> {
 }
 
 #[derive(Clone, Copy)]
-struct Ctx { class: Option<usize>, func: usize }
+struct Ctx { class: Option<usize>, func: usize, body: bool }
 
 fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Parsed {
     let src = source.as_bytes();
@@ -365,14 +395,14 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
     let mut p = Parsed {
         path: path.to_string(), lang, lines,
         funcs: vec![RawFunc { name: "<module>".into(), class: None, line: 1, end: lines.max(1), kind: "module" }],
-        classes: vec![], imports: vec![], calls: vec![], impls: vec![], packages: vec![], main_guard: false, errors: false,
+        classes: vec![], imports: vec![], calls: vec![], impls: vec![], packages: vec![], binds: vec![], fields: vec![], rets: vec![], proto: vec![], owners: vec![], local_imports: vec![], ext_recv: vec![], main_guard: false, errors: false,
     };
     if parser.set_language(&lang.grammar()).is_err() { p.errors = true; return p; }
     let Some(tree) = parser.parse(src, None) else { p.errors = true; return p; };
     let root = tree.root_node();
     p.errors = root.has_error();
     let mut class_names: Vec<String> = vec![];
-    let mut stack: Vec<(Node, Ctx)> = vec![(root, Ctx { class: None, func: 0 })];
+    let mut stack: Vec<(Node, Ctx)> = vec![(root, Ctx { class: None, func: 0, body: false })];
     while let Some((n, ctx)) = stack.pop() {
         let k = n.kind();
         let mut child_ctx = ctx;
@@ -520,6 +550,7 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             p.classes.push(RawClass { name: name.clone(), kind, line: line(n), end: end_line(n), bases, members });
             class_names.push(name);
             child_ctx.class = Some(class_names.len() - 1);
+            child_ctx.body = false;
         }
         if lang == Lang::Rust && k == "impl_item" {
             if let Some(t) = n.child_by_field_name("type") {
@@ -535,8 +566,14 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             (Lang::Python, "function_definition") => n.child_by_field_name("name").map(|x| (None, text(x, src).to_string())),
             (l, "function_declaration" | "generator_function_declaration" | "method_definition") if l.js_like() =>
                 n.child_by_field_name("name").map(|x| (None, unquote(text(x, src)))),
-            (l, "function_expression" | "arrow_function" | "function") if l.js_like() =>
-                n.child_by_field_name("name").map(|x| text(x, src).to_string()).or_else(|| js_assigned_name(n, src)).map(|s| (None, s)),
+            (l, "function_expression" | "arrow_function" | "function") if l.js_like() => {
+                let nm = n.child_by_field_name("name").map(|x| text(x, src).to_string()).or_else(|| js_assigned_name(n, src));
+                nm.map(|s| {
+                    let owner = js_owner(n, src);
+                    if let Some((o, kind)) = &owner { if !p.owners.iter().any(|x| x.0 == *o) { p.owners.push((o.clone(), line(n), kind)); } }
+                    (owner.map(|x| x.0), s)
+                })
+            }
             (Lang::Java, "method_declaration" | "constructor_declaration")
             | (Lang::CSharp, "method_declaration" | "constructor_declaration" | "local_function_statement") =>
                 n.child_by_field_name("name").map(|x| (None, text(x, src).to_string())),
@@ -558,6 +595,16 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             let kind = if class.is_some() { "method" } else { "function" };
             p.funcs.push(RawFunc { name, class, line: line(n), end: end_line(n), kind });
             child_ctx.func = p.funcs.len() - 1;
+            child_ctx.body = true;
+            if lang == Lang::Kotlin && k == "function_declaration" && p.funcs.last().map(|f| f.class.is_none()).unwrap_or(false) {
+                let name_start = n.child_by_field_name("name").map(|x| x.start_byte()).unwrap_or(0);
+                let mut cur = n.walk();
+                let recv = n.named_children(&mut cur).find(|c| matches!(c.kind(), "user_type" | "nullable_type") && c.end_byte() <= name_start);
+                if let Some(r) = recv { p.ext_recv.push((child_ctx.func, text(r, src).to_string())); }
+            }
+            let ret = ["return_type", "result", "returns"].iter().find_map(|f| n.child_by_field_name(f))
+                .or_else(|| if lang == Lang::Java && k == "method_declaration" { n.child_by_field_name("type") } else { None });
+            if let Some(r) = ret { let t = text(r, src).trim_start_matches(':').trim_start_matches("->").trim().to_string(); if !t.is_empty() && t.len() < 120 { p.rets.push((child_ctx.func, t)); } }
             // a nested class's methods belong to that class, a function body is not a class scope
             child_ctx.class = None;
             if let Some(c) = &p.funcs.last().unwrap().class {
@@ -566,13 +613,18 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             }
         }
 
+        bindings(lang, n, src, ctx, &class_names, &mut p);
+        if lang.js_like() { js_prototypes(n, src, &mut p, ctx.body); }
+
         // ---- imports
         match (lang, k) {
             (Lang::Python, "import_statement") => {
                 let mut cur = n.walk();
                 for c in n.named_children(&mut cur) {
                     let t = if c.kind() == "aliased_import" { c.child_by_field_name("name").map(|x| text(x, src)) } else { Some(text(c, src)) };
-                    if let Some(t) = t { p.imports.push(RawImport { spec: t.to_string(), names: vec![], line: line(n) }); }
+                    let alias = if c.kind() == "aliased_import" { c.child_by_field_name("alias").map(|x| text(x, src).to_string()) } else { t.map(|x| x.to_string()) };
+                    if ctx.func != 0 { if let Some(a) = &alias { p.local_imports.push((ctx.func, a.clone(), line(n))); } }
+                    if let Some(t) = t { p.imports.push(RawImport { spec: t.to_string(), names: vec![], line: line(n), alias }); }
                 }
                 skip_children = true;
             }
@@ -581,10 +633,14 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
                 let mut names = vec![];
                 let mut cur = n.walk();
                 for c in n.children_by_field_name("name", &mut cur) {
-                    let t = if c.kind() == "aliased_import" { c.child_by_field_name("name").map(|x| text(x, src)) } else { Some(text(c, src)) };
-                    if let Some(t) = t { names.push(t.to_string()); }
+                    // the local name is what calls use (`from a import b as c` -> c); aliased names are kept as "orig=local"
+                    let t = if c.kind() == "aliased_import" {
+                        match (c.child_by_field_name("name"), c.child_by_field_name("alias")) { (Some(a), Some(b)) => Some(format!("{}={}", text(a, src), text(b, src))), (Some(a), None) => Some(text(a, src).to_string()), _ => None }
+                    } else { Some(text(c, src).to_string()) };
+                    if let Some(t) = t { names.push(t); }
                 }
-                p.imports.push(RawImport { spec: module, names, line: line(n) });
+                if ctx.func != 0 { for nm in &names { p.local_imports.push((ctx.func, nm.rsplit('=').next().unwrap_or(nm).to_string(), line(n))); } }
+                p.imports.push(RawImport { spec: module, names, line: line(n), alias: None });
                 skip_children = true;
             }
             (Lang::Python, "if_statement") => {
@@ -595,12 +651,34 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             }
             (l, "import_statement" | "export_statement") if l.js_like() => {
                 if let Some(s) = n.child_by_field_name("source") {
-                    p.imports.push(RawImport { spec: unquote(text(s, src)), names: vec![], line: line(n) });
+                    let (mut alias, mut names) = (None, vec![]);
+                    let mut cur = n.walk();
+                    for c in n.named_children(&mut cur) {
+                        if c.kind() != "import_clause" { continue; }
+                        let mut c2 = c.walk();
+                        for d in c.named_children(&mut c2) {
+                            match d.kind() {
+                                "identifier" => alias = Some(text(d, src).to_string()),
+                                "namespace_import" => alias = d.named_child(0).map(|x| text(x, src).to_string()),
+                                "named_imports" => {
+                                    let mut c3 = d.walk();
+                                    for sp in d.named_children(&mut c3) {
+                                        if let Some(nm) = sp.child_by_field_name("name") {
+                                            let local = sp.child_by_field_name("alias").map(|a| format!("{}={}", text(nm, src), text(a, src))).unwrap_or_else(|| text(nm, src).to_string());
+                                            names.push(local);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    p.imports.push(RawImport { spec: unquote(text(s, src)), names, line: line(n), alias });
                 }
             }
             (Lang::Java, "import_declaration") => {
                 let t = text(n, src).trim_start_matches("import").trim().trim_start_matches("static").trim().trim_end_matches(';').trim();
-                p.imports.push(RawImport { spec: t.to_string(), names: vec![], line: line(n) });
+                p.imports.push(RawImport { spec: t.to_string(), names: vec![], line: line(n), alias: None });
                 skip_children = true;
             }
             (Lang::Java, "package_declaration") => {
@@ -611,7 +689,7 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             (Lang::Kotlin, "import") => {
                 let t = text(n, src).trim_start_matches("import").trim();
                 let t = t.split(" as ").next().unwrap_or(t).trim().to_string();
-                p.imports.push(RawImport { spec: t, names: vec![], line: line(n) });
+                p.imports.push(RawImport { spec: t, names: vec![], line: line(n), alias: None });
                 skip_children = true;
             }
             (Lang::Kotlin, "package_header") => {
@@ -620,7 +698,10 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             }
             (Lang::Go, "import_spec") => {
                 if let Some(s) = n.child_by_field_name("path") {
-                    p.imports.push(RawImport { spec: unquote(text(s, src)), names: vec![], line: line(n) });
+                    let spec = unquote(text(s, src));
+                    let alias = n.child_by_field_name("name").map(|x| text(x, src).to_string())
+                        .or_else(|| spec.rsplit('/').next().map(|x| x.to_string()));
+                    p.imports.push(RawImport { spec, names: vec![], line: line(n), alias });
                 }
                 skip_children = true;
             }
@@ -630,19 +711,21 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             }
             (Lang::Rust, "use_declaration") => {
                 if let Some(a) = n.child_by_field_name("argument") {
-                    p.imports.push(RawImport { spec: text(a, src).replace(char::is_whitespace, ""), names: vec![], line: line(n) });
+                    let spec = text(a, src).replace(char::is_whitespace, "");
+                    let alias = if spec.contains('{') || spec.ends_with('*') { None } else { spec.rsplit("::").next().map(|x| x.rsplit(" as ").next().unwrap_or(x).to_string()) };
+                    p.imports.push(RawImport { spec, names: vec![], line: line(n), alias });
                 }
                 skip_children = true;
             }
             (Lang::Rust, "mod_item") if n.child_by_field_name("body").is_none() => {
                 if let Some(nm) = n.child_by_field_name("name") {
-                    p.imports.push(RawImport { spec: format!("mod:{}", text(nm, src)), names: vec![], line: line(n) });
+                    p.imports.push(RawImport { spec: format!("mod:{}", text(nm, src)), names: vec![], line: line(n), alias: Some(text(nm, src).to_string()) });
                 }
             }
             (Lang::C | Lang::Cpp, "preproc_include") => {
                 if let Some(s) = n.child_by_field_name("path") {
                     if s.kind() == "string_literal" {
-                        p.imports.push(RawImport { spec: unquote(text(s, src)), names: vec![], line: line(n) });
+                        p.imports.push(RawImport { spec: unquote(text(s, src)), names: vec![], line: line(n), alias: None });
                     }
                 }
                 skip_children = true;
@@ -651,7 +734,7 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
                 let t = text(n, src).trim_start_matches("global").trim().trim_start_matches("using").trim()
                     .trim_start_matches("static").trim().trim_end_matches(';').trim().to_string();
                 let t = t.rsplit('=').next().unwrap_or(&t).trim().to_string();
-                p.imports.push(RawImport { spec: t, names: vec![], line: line(n) });
+                p.imports.push(RawImport { spec: t, names: vec![], line: line(n), alias: None });
                 skip_children = true;
             }
             (Lang::CSharp, "namespace_declaration" | "file_scoped_namespace_declaration") => {
@@ -673,20 +756,53 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             (Lang::Kotlin, "call_expression") => n.named_child(0).map(|f| (f, false)),
             _ => None,
         };
+        if lang == Lang::Rust && k == "token_tree" {
+            // macro arguments (`format!`, `json!`, `assert!`, `vec!` ...) are unparsed token trees:
+            // recover `name(...)`, `a::name(...)` and `x.name(...)` from the raw token sequence
+            let mut cur = n.walk();
+            let toks: Vec<Node> = n.children(&mut cur).collect();
+            for i in 0..toks.len().saturating_sub(1) {
+                let (t, nx) = (toks[i], toks[i + 1]);
+                if t.kind() != "identifier" || nx.kind() != "token_tree" || !text(nx, src).starts_with('(') { continue; }
+                let name = text(t, src);
+                if name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) && i == 0 { continue; }
+                let mut recv: Option<String> = None;
+                let mut scoped = false;
+                if i >= 2 && matches!(toks[i - 1].kind(), "." | "::") && matches!(toks[i - 2].kind(), "identifier" | "self" | "crate" | "super") {
+                    scoped = toks[i - 1].kind() == "::";
+                    let mut j = i - 2;
+                    // `a::b::name(...)`
+                    while scoped && j >= 2 && toks[j - 1].kind() == "::" && matches!(toks[j - 2].kind(), "identifier" | "crate" | "self" | "super") { j -= 2; }
+                    recv = Some(toks[j..i - 1].iter().map(|x| text(*x, src)).collect::<String>());
+                }
+                p.calls.push(RawCall { caller: ctx.func, name: name.to_string(), recv, line: line(t), ctor: false, scoped });
+            }
+        }
         if let Some((f, ctor)) = call {
             // JS require()/import()
             if lang.js_like() && (text(f, src) == "require" || f.kind() == "import") {
                 if let Some(a) = n.child_by_field_name("arguments").and_then(|a| a.named_child(0)) {
                     if a.kind() == "string" || a.kind() == "template_string" {
-                        p.imports.push(RawImport { spec: unquote(text(a, src)), names: vec![], line: line(n) });
+                        // `const x = require('./x')` / `const { a, b } = require('./x')`
+                        let (mut alias, mut names) = (None, vec![]);
+                        if let Some(d) = n.parent().filter(|d| d.kind() == "variable_declarator") {
+                            if let Some(nm) = d.child_by_field_name("name") {
+                                match nm.kind() {
+                                    "identifier" => alias = Some(text(nm, src).to_string()),
+                                    "object_pattern" => { let mut c = nm.walk(); for x in nm.named_children(&mut c) { if matches!(x.kind(), "shorthand_property_identifier_pattern" | "identifier") { names.push(text(x, src).to_string()); } } }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        p.imports.push(RawImport { spec: unquote(text(a, src)), names, line: line(n), alias });
                     }
                 }
             } else if let Some((name, mut recv)) = callee(f, src, 0) {
                 if lang == Lang::Java {
-                    recv = n.child_by_field_name("object").map(|o| text(o, src).to_string()).filter(|r| r.len() <= 40);
+                    recv = n.child_by_field_name("object").map(|o| text(o, src).to_string()).map(|r| if r.len() <= 60 { r } else { "(…)".to_string() });
                 }
                 if !name.is_empty() && name.len() < 100 {
-                    p.calls.push(RawCall { caller: ctx.func, name: last_segment(&name), recv, line: line(n), ctor });
+                    p.calls.push(RawCall { caller: ctx.func, name: last_segment(&name), recv, line: line(n), ctor, scoped: matches!(f.kind(), "scoped_identifier" | "qualified_identifier") });
                 }
             }
         }
@@ -697,7 +813,338 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             for c in kids.into_iter().rev() { stack.push((c, child_ctx)); }
         }
     }
+    if lang.js_like() {
+        // objects and constructor functions that own methods become (pseudo) classes
+        for (name, ln, kind) in std::mem::take(&mut p.owners) {
+            if p.classes.iter().any(|c| c.name == name) { continue; }
+            let (l0, l1) = p.funcs.iter().find(|f| f.name == name && f.class.is_none()).map(|f| (f.line, f.end)).unwrap_or((ln, ln));
+            p.classes.push(RawClass { name, kind: kind.to_string(), line: l0, end: l1, bases: vec![], members: vec![] });
+        }
+        for (child, parent, rel) in std::mem::take(&mut p.proto) {
+            if child == parent || parent.is_empty() || child.is_empty() { continue; }
+            let i = match p.classes.iter().position(|c| c.name == child) {
+                Some(i) => i,
+                None => {
+                    let (l0, l1) = p.funcs.iter().find(|f| f.name == child && f.class.is_none()).map(|f| (f.line, f.end)).unwrap_or((1, 1));
+                    p.classes.push(RawClass { name: child.clone(), kind: if l0 > 1 { "class (prototype)" } else { "object" }.into(), line: l0, end: l1, bases: vec![], members: vec![] });
+                    p.classes.len() - 1
+                }
+            };
+            if !p.classes[i].bases.iter().any(|b| b.0 == parent) { p.classes[i].bases.push((parent, rel)); }
+        }
+    }
     p
+}
+
+/// Normalise a declared type to the class name that methods are looked up on:
+/// `*Foo`, `&mut Foo`, `Box<Foo>`, `std::shared_ptr<Foo>`, `Optional[Foo]`, `Foo?`, `Foo | null`, `pkg.Foo` -> `Foo`.
+fn norm_type(t: &str) -> String {
+    const WRAP: &[&str] = &["Box", "Arc", "Rc", "RefCell", "Cell", "Mutex", "RwLock", "Option", "Optional", "unique_ptr", "shared_ptr",
+        "weak_ptr", "Ptr", "Ref", "ComPtr", "Nullable", "Lazy", "LazyLock", "OnceLock", "OnceCell", "Weak", "Pin", "MutexGuard", "Final", "ClassVar", "Annotated", "Type", "type"];
+    let mut s = t.trim().trim_start_matches(':').trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+    for _ in 0..6 {
+        let mut x = s.trim().to_string();
+        for pre in ["&", "*", "mut ", "const ", "dyn ", "impl ", "volatile ", "struct ", "class ", "typename ", "ref ", "out ", "in ", "readonly "] {
+            while let Some(r) = x.strip_prefix(pre) { x = r.trim().to_string(); }
+        }
+        let x = x.split('|').map(|p| p.trim()).find(|p| !matches!(*p, "None" | "null" | "undefined" | "nil" | "")).unwrap_or("").to_string();
+        let x = x.trim_end_matches(|c| c == '?' || c == '*' || c == '&' || c == ' ' || c == '!').trim_end_matches("[]").trim().to_string();
+        let open = x.find(|c| c == '<' || c == '[');
+        if let Some(o) = open {
+            let outer = &x[..o];
+            let seg = outer.rsplit(|c| c == '.' || c == ':').next().unwrap_or(outer);
+            if WRAP.contains(&seg) {
+                let inner = &x[o + 1..x.len().saturating_sub(1).max(o + 1)];
+                let first = inner.split(',').next().unwrap_or(inner);
+                s = first.to_string();
+                continue;
+            }
+            s = outer.to_string();
+        } else { s = x; }
+        break;
+    }
+    let s = s.trim();
+    s.rsplit(|c| c == '.' || c == ':').next().unwrap_or(s).trim().to_string()
+}
+
+/// Innermost declared name of a C/C++ declarator (`*p`, `&r`, `x = 1`, `a[3]`).
+fn decl_name(mut d: Node, src: &[u8]) -> Option<String> {
+    for _ in 0..8 {
+        match d.kind() {
+            "identifier" | "field_identifier" => return Some(text(d, src).to_string()),
+            _ => d = d.child_by_field_name("declarator").or_else(|| d.named_child(0))?,
+        }
+    }
+    None
+}
+
+/// Value of an initialiser as a type expression: `new Foo()` / `Foo{}` / `&Foo{}` -> Foo, `make()` -> "=call:make".
+fn value_type(v: Node, src: &[u8]) -> Option<String> {
+    let k = v.kind();
+    let t = match k {
+        "new_expression" => v.child_by_field_name("constructor").or_else(|| v.child_by_field_name("type")).map(|c| text(c, src).to_string()),
+        "object_creation_expression" | "composite_literal" => v.child_by_field_name("type").map(|c| text(c, src).to_string()),
+        "struct_expression" => v.child_by_field_name("name").map(|c| text(c, src).to_string()),
+        "unary_expression" | "reference_expression" | "await_expression" | "parenthesized_expression" | "try_expression" => {
+            return v.child_by_field_name("operand").or_else(|| v.child_by_field_name("value")).or_else(|| v.named_child(0)).and_then(|c| value_type(c, src));
+        }
+        "call" | "call_expression" | "invocation_expression" | "method_invocation" => {
+            let f = v.child_by_field_name("function").or_else(|| v.child_by_field_name("name")).or_else(|| v.named_child(0))?;
+            let ft = text(f, src);
+            if ft.len() > 80 || ft.contains('(') { return None; }
+            // Rust `Foo::new()` / `Foo::default()`: the path is the type
+            if let Some((path, last)) = ft.rsplit_once("::") {
+                if matches!(last, "new" | "default" | "from" | "with_capacity" | "builder" | "create" | "open") { return Some(path.to_string()); }
+            }
+            return Some(format!("=call:{ft}"));
+        }
+        _ => None,
+    }?;
+    Some(t)
+}
+
+/// Record typed parameters, typed/constructed locals and member fields so receivers like `self.x.y()`, `c.JSON()` or
+/// `view.render()` can be resolved to a class instead of guessed from the method name.
+fn bindings(lang: Lang, n: Node, src: &[u8], ctx: Ctx, class_names: &[String], p: &mut Parsed) {
+    let k = n.kind();
+    let cls_here = || ctx.class.map(|i| class_names[i].clone());
+    let func_cls = |p: &Parsed| p.funcs.get(ctx.func).and_then(|f| f.class.clone());
+    let bind = |p: &mut Parsed, name: String, ty: String| {
+        if name.is_empty() || ty.is_empty() || name.len() > 60 || ty.len() > 120 { return; }
+        if ctx.body || ctx.class.is_none() { p.binds.push((ctx.func, name, ty)); }
+        else if let Some(c) = cls_here() { p.fields.push((c, name, ty)); }
+    };
+    match (lang, k) {
+        (Lang::Python, "typed_parameter") => {
+            let nm = n.named_child(0).filter(|x| x.kind() == "identifier").map(|x| text(x, src).to_string());
+            if let (Some(nm), Some(t)) = (nm, n.child_by_field_name("type")) { p.binds.push((ctx.func, nm, text(t, src).to_string())); }
+        }
+        (Lang::Python, "typed_default_parameter") => {
+            if let (Some(nm), Some(t)) = (n.child_by_field_name("name"), n.child_by_field_name("type")) { p.binds.push((ctx.func, text(nm, src).to_string(), text(t, src).to_string())); }
+        }
+        (Lang::Python, "assignment") => {
+            let (Some(left), right) = (n.child_by_field_name("left"), n.child_by_field_name("right")) else { return };
+            let ty = n.child_by_field_name("type").map(|t| text(t, src).to_string()).or_else(|| right.and_then(|r| value_type(r, src)));
+            let Some(ty) = ty else { return };
+            match left.kind() {
+                "identifier" => bind(p, text(left, src).to_string(), ty),
+                "attribute" => {
+                    let obj = left.child_by_field_name("object").map(|o| text(o, src)).unwrap_or("");
+                    if matches!(obj, "self" | "cls") {
+                        if let (Some(c), Some(a)) = (func_cls(p), left.child_by_field_name("attribute")) { p.fields.push((c, text(a, src).to_string(), ty)); }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (l, "variable_declarator") if l.js_like() => {
+            let Some(nm) = n.child_by_field_name("name").filter(|x| x.kind() == "identifier") else { return };
+            let ty = n.child_by_field_name("type").map(|t| text(t, src).to_string())
+                .or_else(|| n.child_by_field_name("value").and_then(|v| value_type(v, src)));
+            if let Some(ty) = ty { if !ty.contains("require") { bind(p, text(nm, src).to_string(), ty); } }
+        }
+        (l, "assignment_expression") if l.js_like() => {
+            let (Some(left), Some(right)) = (n.child_by_field_name("left"), n.child_by_field_name("right")) else { return };
+            let Some(ty) = value_type(right, src) else { return };
+            match left.kind() {
+                "identifier" => bind(p, text(left, src).to_string(), ty),
+                "member_expression" => {
+                    let obj = left.child_by_field_name("object").map(|o| text(o, src)).unwrap_or("");
+                    if obj == "this" {
+                        let c = func_cls(p).or_else(cls_here).or_else(|| p.funcs.get(ctx.func).filter(|f| f.class.is_none() && f.kind == "function").map(|f| f.name.clone()));
+                        if let (Some(c), Some(a)) = (c, left.child_by_field_name("property")) { p.fields.push((c, text(a, src).to_string(), ty)); }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (l, "required_parameter" | "optional_parameter") if l.js_like() => {
+            if let (Some(nm), Some(t)) = (n.child_by_field_name("pattern"), n.child_by_field_name("type")) {
+                let (nm, t) = (text(nm, src).to_string(), text(t, src).trim_start_matches(':').trim().to_string());
+                p.binds.push((ctx.func, nm.clone(), t.clone()));
+                if n.named_child(0).map(|x| x.kind() == "accessibility_modifier").unwrap_or(false) { if let Some(c) = func_cls(p) { p.fields.push((c, nm, t)); } }
+            }
+        }
+        (l, "public_field_definition" | "field_definition") if l.js_like() => {
+            let ty = n.child_by_field_name("type").map(|t| text(t, src).trim_start_matches(':').trim().to_string())
+                .or_else(|| n.child_by_field_name("value").and_then(|v| value_type(v, src)));
+            if let (Some(nm), Some(ty), Some(c)) = (n.child_by_field_name("name").or_else(|| n.child_by_field_name("property")), ty, cls_here()) { p.fields.push((c, text(nm, src).to_string(), ty)); }
+        }
+        (Lang::Java, "formal_parameter" | "spread_parameter") | (Lang::CSharp, "parameter") => {
+            if let (Some(nm), Some(t)) = (n.child_by_field_name("name"), n.child_by_field_name("type")) { p.binds.push((ctx.func, text(nm, src).to_string(), text(t, src).to_string())); }
+        }
+        (Lang::Java, "local_variable_declaration" | "field_declaration") => {
+            let Some(t) = n.child_by_field_name("type") else { return };
+            let tt = text(t, src).to_string();
+            let mut cur = n.walk();
+            for d in n.children_by_field_name("declarator", &mut cur) {
+                let Some(nm) = d.child_by_field_name("name") else { continue };
+                let ty = if tt == "var" { d.child_by_field_name("value").and_then(|v| value_type(v, src)) } else { Some(tt.clone()) };
+                if let Some(ty) = ty {
+                    if k == "field_declaration" { if let Some(c) = cls_here() { p.fields.push((c, text(nm, src).to_string(), ty)); } }
+                    else { p.binds.push((ctx.func, text(nm, src).to_string(), ty)); }
+                }
+            }
+        }
+        (Lang::CSharp, "variable_declaration") => {
+            let Some(t) = n.child_by_field_name("type") else { return };
+            let tt = text(t, src).to_string();
+            let field = n.parent().map(|x| matches!(x.kind(), "field_declaration" | "event_field_declaration")).unwrap_or(false);
+            let mut cur = n.walk();
+            for d in n.named_children(&mut cur) {
+                if d.kind() != "variable_declarator" { continue; }
+                let Some(nm) = d.child_by_field_name("name") else { continue };
+                let ty = if t.kind() == "implicit_type" || tt == "var" {
+                    let mut c2 = d.walk(); let v = d.named_children(&mut c2).find(|x| x.kind() != "identifier"); v.and_then(|v| value_type(v, src))
+                } else { Some(tt.clone()) };
+                if let Some(ty) = ty {
+                    if field { if let Some(c) = cls_here() { p.fields.push((c, text(nm, src).to_string(), ty)); } } else { p.binds.push((ctx.func, text(nm, src).to_string(), ty)); }
+                }
+            }
+        }
+        (Lang::CSharp, "property_declaration") => {
+            if let (Some(nm), Some(t), Some(c)) = (n.child_by_field_name("name"), n.child_by_field_name("type"), cls_here()) { p.fields.push((c, text(nm, src).to_string(), text(t, src).to_string())); }
+        }
+        (Lang::Go, "parameter_declaration" | "var_spec") => {
+            let Some(t) = n.child_by_field_name("type") else { return };
+            let mut cur = n.walk();
+            let names: Vec<String> = n.children_by_field_name("name", &mut cur).map(|x| text(x, src).to_string()).collect();
+            for nm in names { p.binds.push((ctx.func, nm, text(t, src).to_string())); }
+        }
+        (Lang::Go, "short_var_declaration") => {
+            let (Some(l), Some(r)) = (n.child_by_field_name("left"), n.child_by_field_name("right")) else { return };
+            let mut c1 = l.walk(); let mut c2 = r.walk();
+            let ls: Vec<Node> = l.named_children(&mut c1).collect();
+            let rs: Vec<Node> = r.named_children(&mut c2).collect();
+            if ls.len() == rs.len() || rs.len() == 1 {
+                // `v, err := NewThing()`: the first name gets the call result
+                if let Some(ty) = value_type(rs[0], src) { if ls[0].kind() == "identifier" { p.binds.push((ctx.func, text(ls[0], src).to_string(), ty)); } }
+                for (a, b) in ls.iter().zip(rs.iter()).skip(1) { if let Some(ty) = value_type(*b, src) { p.binds.push((ctx.func, text(*a, src).to_string(), ty)); } }
+            }
+        }
+        (Lang::Go, "field_declaration") => {
+            let (Some(t), Some(c)) = (n.child_by_field_name("type"), cls_here()) else { return };
+            let mut cur = n.walk();
+            let names: Vec<String> = n.children_by_field_name("name", &mut cur).map(|x| text(x, src).to_string()).collect();
+            if names.is_empty() { let tn = norm_type(text(t, src)); p.fields.push((c.clone(), tn.clone(), tn)); } // embedded: field named after its type
+            for nm in names { p.fields.push((c.clone(), nm, text(t, src).to_string())); }
+        }
+        (Lang::Rust, "parameter") => {
+            if let (Some(nm), Some(t)) = (n.child_by_field_name("pattern"), n.child_by_field_name("type")) { p.binds.push((ctx.func, text(nm, src).trim_start_matches("mut ").to_string(), text(t, src).to_string())); }
+        }
+        (Lang::Rust, "let_declaration") => {
+            let Some(nm) = n.child_by_field_name("pattern").filter(|x| x.kind() == "identifier" || x.kind() == "mut_pattern") else { return };
+            let ty = n.child_by_field_name("type").map(|t| text(t, src).to_string()).or_else(|| n.child_by_field_name("value").and_then(|v| value_type(v, src)));
+            if let Some(ty) = ty { p.binds.push((ctx.func, text(nm, src).trim_start_matches("mut ").to_string(), ty)); }
+        }
+        (Lang::Rust, "static_item" | "const_item") => {
+            // `static HUB: LazyLock<Hub> = ...` -> module-level binding used by `HUB.wait()`
+            if let (Some(nm), Some(t)) = (n.child_by_field_name("name"), n.child_by_field_name("type")) { p.binds.push((ctx.func, text(nm, src).to_string(), text(t, src).to_string())); }
+        }
+        (Lang::Rust, "field_declaration") => {
+            if let (Some(nm), Some(t), Some(c)) = (n.child_by_field_name("name"), n.child_by_field_name("type"), cls_here()) { p.fields.push((c, text(nm, src).to_string(), text(t, src).to_string())); }
+        }
+        (Lang::C | Lang::Cpp, "parameter_declaration" | "optional_parameter_declaration") => {
+            if let (Some(t), Some(d)) = (n.child_by_field_name("type"), n.child_by_field_name("declarator")) {
+                if let Some(nm) = decl_name(d, src) { p.binds.push((ctx.func, nm, text(t, src).to_string())); }
+            }
+        }
+        (Lang::C | Lang::Cpp, "declaration" | "field_declaration") => {
+            let Some(t) = n.child_by_field_name("type") else { return };
+            let tt = text(t, src).to_string();
+            let mut cur = n.walk();
+            for d in n.children_by_field_name("declarator", &mut cur) {
+                if d.kind() == "function_declarator" { continue; }
+                let Some(nm) = decl_name(d, src) else { continue };
+                let ty = if tt == "auto" { d.child_by_field_name("value").and_then(|v| value_type(v, src)) } else { Some(tt.clone()) };
+                let Some(ty) = ty else { continue };
+                if k == "field_declaration" { if let Some(c) = cls_here() { p.fields.push((c, nm, ty)); } } else { bind(p, nm, ty); }
+            }
+        }
+        (Lang::Kotlin, "parameter" | "class_parameter" | "property_declaration") => {
+            let (holder, value) = if k == "property_declaration" {
+                let mut cur = n.walk();
+                let kids: Vec<Node> = n.named_children(&mut cur).collect();
+                (kids.iter().copied().find(|x| x.kind() == "variable_declaration"), kids.iter().copied().find(|x| x.kind().ends_with("expression")))
+            } else { (Some(n), None) };
+            let Some(h) = holder else { return };
+            let mut cur = h.walk();
+            let kids: Vec<Node> = h.named_children(&mut cur).collect();
+            let Some(nm) = kids.iter().find(|x| x.kind().ends_with("identifier")).map(|x| text(*x, src).to_string()) else { return };
+            let ty = kids.iter().find(|x| matches!(x.kind(), "user_type" | "nullable_type" | "type")).map(|x| text(*x, src).to_string())
+                .or_else(|| value.and_then(|v| value_type(v, src)));
+            let Some(ty) = ty else { return };
+            if k == "class_parameter" { if let Some(c) = cls_here() { p.fields.push((c, nm, ty)); } }
+            else if k == "parameter" { p.binds.push((ctx.func, nm, ty)); }
+            else { bind(p, nm, ty); }
+        }
+        _ => {}
+    }
+}
+
+/// Owner of a JS function assigned as `Foo.prototype.m = function`, `obj.m = function` or inside `Foo.prototype = { m() {} }`.
+fn js_owner(n: Node, src: &[u8]) -> Option<(String, &'static str)> {
+    let mut p = n.parent()?;
+    let mut left_text: Option<String> = None;
+    if p.kind() == "pair" {
+        let obj = p.parent()?;
+        let asg = obj.parent()?;
+        if asg.kind() == "assignment_expression" { left_text = asg.child_by_field_name("left").map(|l| text(l, src).to_string()); }
+        if let Some(lt) = &left_text { if let Some(o) = lt.strip_suffix(".prototype") { return Some((last_segment(o), "class (prototype)")); } }
+        return None;
+    }
+    if p.kind() == "parenthesized_expression" { p = p.parent()?; }
+    if p.kind() != "assignment_expression" { return None; }
+    let left = p.child_by_field_name("left")?;
+    if left.kind() != "member_expression" { return None; }
+    let obj = text(left.child_by_field_name("object")?, src).to_string();
+    if let Some(o) = obj.strip_suffix(".prototype") { return Some((last_segment(o), "class (prototype)")); }
+    if obj.contains('.') || obj.contains('(') || matches!(obj.as_str(), "exports" | "module" | "window" | "global" | "globalThis" | "this" | "self") { return None; }
+    Some((obj, "object"))
+}
+
+/// Pre-ES6 inheritance: util.inherits(A, B), Object.setPrototypeOf(A.prototype, B.prototype), A.prototype = Object.create(B.prototype),
+/// obj.__proto__ = B.prototype, `var req = Object.create(http.IncomingMessage.prototype)` and mixins like
+/// `merge(app, EventEmitter.prototype)` / `Object.assign(A.prototype, B.prototype)`.
+/// `in_body`: inside a function, a lowercase target such as `Object.setPrototypeOf(req, app.request)` re-parents one
+/// runtime object (per request), not a type, so it is not an inheritance edge.
+fn js_prototypes(n: Node, src: &[u8], p: &mut Parsed, in_body: bool) {
+    let typeish = |t: &str| -> bool { t.ends_with(".prototype") || last_segment(t).chars().next().map(|c| c.is_uppercase()).unwrap_or(false) };
+    let base = |t: &str| -> String { let t = t.trim(); let t = t.strip_suffix(".prototype").unwrap_or(t); last_segment(t) };
+    let simple = |t: &str| -> bool { !t.is_empty() && t.len() < 80 && t.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$' || c == '.') };
+    match n.kind() {
+        "call_expression" => {
+            let Some(f) = n.child_by_field_name("function") else { return };
+            let ft = text(f, src);
+            let Some(args) = n.child_by_field_name("arguments") else { return };
+            let mut cur = args.walk();
+            let a: Vec<String> = args.named_children(&mut cur).map(|x| text(x, src).to_string()).collect();
+            let last = ft.rsplit('.').next().unwrap_or(ft);
+            if a.len() >= 2 && simple(&a[0]) && simple(&a[1]) {
+                if last == "inherits" || ((ft == "Object.setPrototypeOf" || ft == "Reflect.setPrototypeOf") && (!in_body || typeish(&a[0]))) {
+                    p.proto.push((base(&a[0]), base(&a[1]), "extends"));
+                } else if matches!(last, "mixin" | "merge" | "extend" | "assign" | "mixins" | "defaults") && !a[0].starts_with('{')
+                    && (a[1].ends_with(".prototype") || a[1].chars().next().map(|c| c.is_uppercase()).unwrap_or(false)) {
+                    p.proto.push((base(&a[0]), base(&a[1]), "mixin"));
+                }
+            }
+            if ft == "Object.create" && !a.is_empty() && simple(&a[0]) && a[0] != "null" && a[0] != "Object.prototype" {
+                let target = n.parent().and_then(|par| match par.kind() {
+                    "variable_declarator" => par.child_by_field_name("name").filter(|x| x.kind() == "identifier").map(|x| text(x, src).to_string()),
+                    "assignment_expression" => par.child_by_field_name("left").map(|l| text(l, src).to_string())
+                        .filter(|l| l.ends_with(".prototype") || !l.contains('.')).map(|l| base(&l)),
+                    _ => None,
+                });
+                if let Some(t) = target.filter(|t| !in_body || typeish(t) || n.parent().map(|x| x.kind() == "assignment_expression").unwrap_or(false) && text(n.parent().unwrap().child_by_field_name("left").unwrap(), src).ends_with(".prototype")) { p.proto.push((t, base(&a[0]), "extends")); }
+            }
+        }
+        "assignment_expression" => {
+            let (Some(l), Some(r)) = (n.child_by_field_name("left"), n.child_by_field_name("right")) else { return };
+            let lt = text(l, src);
+            if let Some(o) = lt.strip_suffix(".__proto__") { let rt = text(r, src); if simple(rt) && simple(o) && (!in_body || typeish(o)) { p.proto.push((base(o), base(rt), "extends")); } }
+        }
+        _ => {}
+    }
 }
 
 // ------------------------------------------------------------------ repository walk
@@ -877,11 +1324,14 @@ fn resolve_import(ix: &Index, parsed: &[Parsed], fi: usize, imp: &RawImport) -> 
                 // prefer the shortest path (closest to a source root)
                 c.iter().copied().min_by_key(|&i| parsed[i].path.len())
             };
+            let mut all_modules = !imp.names.is_empty();
             for nm in &imp.names {
-                let m = full(&if rest.is_empty() { nm.clone() } else { format!("{rest}.{nm}") });
-                if let Some(i) = try_mod(&m) { found.push(i); }
+                let nm = nm.split('=').next().unwrap_or(nm);
+                let m = full(&if rest.is_empty() { nm.to_string() } else { format!("{rest}.{nm}") });
+                if let Some(i) = try_mod(&m) { found.push(i); } else { all_modules = false; }
             }
-            if found.is_empty() {
+            // `from pkg import Thing, submodule`: the package itself is imported too unless every name is a submodule
+            if found.is_empty() || !all_modules {
                 let m = full(&rest);
                 if !m.is_empty() { if let Some(i) = try_mod(&m) { found.push(i); } }
             }
@@ -910,7 +1360,20 @@ fn resolve_import(ix: &Index, parsed: &[Parsed], fi: usize, imp: &RawImport) -> 
             let spec = imp.spec.trim_end_matches(".*");
             for ext in ["java", "kt"] {
                 let rel = format!("{}.{ext}", spec.replace('.', "/"));
-                if let Some(&i) = ix.by_path.iter().find(|(k, _)| k.ends_with(&rel)).map(|(_, v)| v) { return (vec![i], None); }
+                // several files can match (Kotlin Multiplatform `commonMain`/`jvmMain`/... copies): pick one deterministically,
+                // preferring the importer's own source set, then `commonMain`, then the closest path
+                let from = parsed[fi].path.as_str();
+                let tail = format!("/{rel}");
+                let fname = rel.rsplit('/').next().unwrap_or(&rel).to_ascii_lowercase();
+                let mut cands: Vec<(&str, usize)> = ix.by_suffix_name.get(&fname).map(|v| v.iter().map(|&i| (parsed[i].path.as_str(), i))
+                    .filter(|(k, _)| *k == rel || k.ends_with(&tail)).collect()).unwrap_or_default();
+                if !cands.is_empty() {
+                    let set_of = |p: &str| p.split('/').find(|s| s.ends_with("Main") || s.ends_with("Test")).map(|s| s.to_string());
+                    let my_set = set_of(from);
+                    let common = |p: &str| from.split('/').zip(p.split('/')).take_while(|(a, b)| a == b).count();
+                    cands.sort_by_key(|(k, _)| (my_set.is_none() || set_of(k) != my_set, set_of(k).as_deref() != Some("commonMain"), std::cmp::Reverse(common(k)), k.len(), k.to_string()));
+                    return (vec![cands[0].1], None);
+                }
             }
             if imp.spec.ends_with(".*") {
                 if let Some(v) = ix.namespaces.get(spec) { return (v.iter().copied().take(12).collect(), None); }
@@ -1037,7 +1500,21 @@ fn python_script_entries(root: &Path) -> Vec<(String, String, String)> {
 
 // ------------------------------------------------------------------ main entry
 
-pub fn scan(root: &Path, max_files: usize) -> Model {
+/// Scan options. `resolve_aux`: also link calls from library code into tests/examples/docs/vendor folders
+/// (off by default: those folders often define same-named helpers that would be wrong targets).
+#[derive(Clone, Copy, Default)]
+pub struct ScanOpts { pub resolve_aux: bool }
+
+impl ScanOpts {
+    pub fn from_env() -> ScanOpts {
+        let on = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+        ScanOpts { resolve_aux: std::env::var("CV_RESOLVE_AUX").map(|v| on(&v)).unwrap_or(false) || crate::settings::load().resolve_aux }
+    }
+}
+
+pub fn scan(root: &Path, max_files: usize) -> Model { scan_with(root, max_files, ScanOpts::from_env()) }
+
+pub fn scan_with(root: &Path, max_files: usize, opts: ScanOpts) -> Model {
     let t0 = Instant::now();
     let root = root.to_path_buf();
     let (files, skipped, truncated) = list_files(&root, max_files);
@@ -1102,6 +1579,9 @@ pub fn scan(root: &Path, max_files: usize) -> Model {
     }
 
     // file import edges
+    let prof = std::env::var_os("CV_PROFILE").is_some();
+    let tm = Instant::now();
+    if prof { eprintln!("[profile] list {}ms parse {}ms", tp.duration_since(t0).as_millis(), parse_ms); }
     let ix = build_index(&parsed, &root);
     let mut edge_set: HashSet<(usize, usize)> = HashSet::new();
     let mut file_edges = vec![];
@@ -1128,67 +1608,13 @@ pub fn scan(root: &Path, max_files: usize) -> Model {
     let mut module_edges: Vec<ModuleEdge> = module_w.into_iter().map(|((from, to), weight)| ModuleEdge { from, to, weight }).collect();
     module_edges.sort_by_key(|e| (e.from, e.to));
 
-    // call graph
-    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, f) in funcs.iter().enumerate() { if f.kind != "module" { by_name.entry(f.name.as_str()).or_default().push(i); } }
-    let ctor_names = ["__init__", "constructor", "new", "New"];
-    let mut call_map: HashMap<(usize, usize), (u32, &'static str, u32)> = HashMap::new();
-    let (mut unresolved, mut ambiguous) = (0u32, 0u32);
-    for (fi, p) in parsed.iter().enumerate() {
-        let same_dir: HashSet<usize> = if p.lang == Lang::Go { ix.by_dir.get(dir_of(&p.path)).map(|v| v.iter().copied().collect()).unwrap_or_default() } else { HashSet::new() };
-        for c in &p.calls {
-            let caller = func_base[fi] + c.caller;
-            let caller_class = funcs[caller].class.clone();
-            let mut name = c.name.as_str();
-            // constructor call: Foo() / new Foo() -> Foo.__init__ / constructor
-            let mut ctor_targets: Vec<usize> = vec![];
-            if c.ctor || class_by_name.contains_key(name) {
-                if let Some(cls) = class_by_name.get(name) {
-                    for &ci in cls {
-                        let cname = &classes[ci].name;
-                        for (i, f) in funcs.iter().enumerate() {
-                            if f.file == classes[ci].file && f.class.as_deref() == Some(cname.as_str())
-                                && (ctor_names.contains(&f.name.as_str()) || f.name == *cname) { ctor_targets.push(i); }
-                        }
-                    }
-                }
-                if !ctor_targets.is_empty() {
-                    for t in ctor_targets.iter().take(2) {
-                        let e = call_map.entry((caller, *t)).or_insert((c.line, "constructor", 0)); e.2 += 1;
-                    }
-                    continue;
-                }
-                if c.ctor { unresolved += 1; continue; }
-            }
-            if name == "super" { unresolved += 1; continue; }
-            if let Some(stripped) = name.strip_prefix('~') { name = stripped; }
-            let Some(cands) = by_name.get(name) else { unresolved += 1; continue };
-            let recv_self = matches!(c.recv.as_deref(), Some("self" | "this" | "cls" | "Self" | "base" | "super()"));
-            // `items.append(x)` on an unknown receiver is almost always a builtin/library method; don't guess
-            if c.recv.is_some() && !recv_self && COMMON_METHODS.contains(&name) { unresolved += 1; continue; }
-            let pick: Vec<usize>;
-            let how: &'static str;
-            let in_class: Vec<usize> = match &caller_class { Some(cc) => cands.iter().copied().filter(|&i| funcs[i].class.as_deref() == Some(cc.as_str())).collect(), None => vec![] };
-            let same_file: Vec<usize> = cands.iter().copied().filter(|&i| funcs[i].file == fi).collect();
-            if recv_self && !in_class.is_empty() { pick = in_class; how = "self"; }
-            else if !same_file.is_empty() && (c.recv.is_none() || recv_self) { pick = same_file; how = "local"; }
-            else {
-                let imported: Vec<usize> = cands.iter().copied().filter(|&i| imports_of[fi].contains(&funcs[i].file) || same_dir.contains(&funcs[i].file)).collect();
-                if !imported.is_empty() && imported.len() <= 3 { pick = imported; how = "import"; }
-                else if cands.len() == 1 { pick = cands.clone(); how = "unique"; }
-                else if !same_file.is_empty() { pick = same_file; how = "local"; }
-                else { ambiguous += 1; continue; }
-            }
-            for t in pick.into_iter().take(3) {
-                if t == caller && funcs[t].kind == "module" { continue; }
-                let e = call_map.entry((caller, t)).or_insert((c.line, how, 0));
-                e.2 += 1;
-            }
-        }
-    }
-    let mut calls: Vec<Call> = call_map.into_iter().map(|((from, to), (line, how, count))| Call { from, to, line, how, count }).collect();
-    calls.sort_by_key(|c| (c.from, c.to));
+    if prof { eprintln!("[profile] model+imports {}ms", tm.elapsed().as_millis()); }
+    let tr = Instant::now();
+    // call graph (receiver-aware; see resolve.rs)
+    let resolve::Resolved { calls, weak: weak_calls, unresolved, ambiguous } =
+        resolve::resolve(&parsed, &funcs, &func_base, &classes, &class_by_name, &imports_of, &ix, opts);
 
+    if prof { eprintln!("[profile] resolve {}ms", tr.elapsed().as_millis()); }
     // entry points
     let mut entries: Vec<Entry> = vec![];
     let mut seen_entry = HashSet::new();
@@ -1249,6 +1675,7 @@ pub fn scan(root: &Path, max_files: usize) -> Model {
         calls: calls.len() as u32,
         unresolved_calls: unresolved,
         ambiguous_calls: ambiguous,
+        weak_calls: weak_calls.len() as u32,
         file_edges: file_edges.len() as u32,
         skipped_files: skipped,
         scan_ms: t0.elapsed().as_millis() as u64,
@@ -1257,7 +1684,7 @@ pub fn scan(root: &Path, max_files: usize) -> Model {
     let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.to_string_lossy().to_string());
     Model {
         root: root.to_string_lossy().to_string(), name, languages, build: detect_build(&root), files: files_out, modules,
-        module_edges, file_edges, externals, funcs, classes, calls, entries, stats, truncated,
+        module_edges, file_edges, externals, funcs, classes, calls, weak_calls, entries, stats, truncated,
     }
 }
 
@@ -1327,5 +1754,165 @@ mod tests {
         assert!(m.file_edges.iter().any(|e| m.files[e.from].path == "cmd/app/main.go" && m.files[e.to].path == "pkg/run.go"));
         assert!(m.file_edges.iter().any(|e| m.files[e.from].path == "crate/src/main.rs" && m.files[e.to].path == "crate/src/util.rs"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    //! Regression tests for receiver-aware call resolution (v0.2.1). Each case is a false link that v0.2.0 produced.
+    use super::*;
+
+    fn fixture(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cv-rt-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (p, body) in files { let f = dir.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, body).unwrap(); }
+        dir
+    }
+    fn edges(m: &Model, weak: bool) -> Vec<(String, String, String)> {
+        let v = if weak { &m.weak_calls } else { &m.calls };
+        v.iter().map(|c| (m.funcs[c.from].qual.clone(), m.funcs[c.to].qual.clone(), c.how.to_string())).collect()
+    }
+    fn has(m: &Model, from: &str, to: &str) -> bool { edges(m, false).iter().any(|e| e.0 == from && e.1 == to) }
+    fn has_any(m: &Model, from: &str, to: &str) -> bool { has(m, from, to) || edges(m, true).iter().any(|e| e.0 == from && e.1 == to) }
+    fn run(tag: &str, files: &[(&str, &str)]) -> Model { let d = fixture(tag, files); let m = scan_with(&d, 1000, ScanOpts::default()); let _ = std::fs::remove_dir_all(&d); m }
+
+    #[test]
+    fn python_self_logger_debug_is_external() {
+        let m = run("py", &[
+            ("src/app/sansio.py", "import logging\nclass App:\n    @property\n    def debug(self) -> bool:\n        return True\n    @property\n    def logger(self) -> logging.Logger:\n        return logging.getLogger('x')\n"),
+            ("src/app/provider.py", "class JSONProvider:\n    def __init__(self, app):\n        self.app = app\n    def dumps(self, o):\n        return ''\n"),
+            ("src/app/core.py", "import logging\nfrom app.sansio import App\nfrom app.provider import JSONProvider\nclass Flask(App):\n    def __init__(self):\n        self.json = JSONProvider(self)\n        self.log2 = logging.getLogger('y')\n    def run(self):\n        self.logger.debug('a')\n        self.log2.debug('b')\n        self.json.dumps(1)\n        super().debug\n"),
+        ]);
+        assert!(!has_any(&m, "Flask.run", "App.debug"), "{:?}", edges(&m, false));
+        assert!(has(&m, "Flask.run", "JSONProvider.dumps"), "{:?}", edges(&m, false));
+        assert!(has(&m, "Flask.__init__", "JSONProvider.__init__"));
+    }
+
+    #[test]
+    fn python_function_local_import_does_not_leak() {
+        let m = run("pyloc", &[
+            ("pkg/blue.py", "class Flask:\n    def route(self, r):\n        return r\napp = Flask()\n"),
+            ("pkg/test_x.py", "def test_a(app):\n    app.route('/')\n\ndef test_b():\n    from pkg.blue import app\n    app.route('/b')\n"),
+        ]);
+        let e = edges(&m, false);
+        assert!(has(&m, "test_b", "Flask.route"), "{e:?}");
+        assert!(!has(&m, "test_a", "Flask.route"), "import inside test_b must not type test_a's parameter: {e:?}");
+    }
+
+    #[test]
+    fn js_builtin_receiver_and_examples_are_not_linked() {
+        let m = run("js", &[
+            ("lib/application.js", "var app = exports = module.exports = {};\napp.handle = function handle(req, res) {\n  var x = Object.create(null);\n  this.enabled('a');\n  return create();\n};\napp.enabled = function enabled(s) { return true; };\n"),
+            ("examples/mvc/index.js", "exports.create = function create(req, res) {};\nfunction create() {}\n"),
+            ("test/app.js", "var app = require('../lib/application');\napp.handle(1, 2);\n"),
+        ]);
+        let e = edges(&m, false);
+        assert!(!e.iter().chain(edges(&m, true).iter()).any(|x| x.0 == "app.handle" && x.1.ends_with("create")), "{e:?}");
+        assert!(has(&m, "app.handle", "app.enabled"), "{e:?}");
+        assert!(has(&m, "<module>", "app.handle"), "{e:?}");
+    }
+
+    #[test]
+    fn aux_folders_are_opt_in() {
+        let files: &[(&str, &str)] = &[("src/lib.py", "def run():\n    return helper()\n"), ("tests/util.py", "def helper():\n    return 1\n")];
+        let m = run("aux", files);
+        assert!(!has_any(&m, "run", "helper"));
+        let d = fixture("aux2", files);
+        let m2 = scan_with(&d, 1000, ScanOpts { resolve_aux: true });
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(has_any(&m2, "run", "helper"));
+    }
+
+    #[test]
+    fn js_prototype_inheritance() {
+        let m = run("proto", &[
+            ("lib/a.js", "var util = require('util');\nvar http = require('http');\nvar EventEmitter = require('events').EventEmitter;\nfunction Base() {}\nBase.prototype.go = function go() { return 1; };\nfunction A() {}\nutil.inherits(A, Base);\nfunction B() {}\nB.prototype = Object.create(Base.prototype);\nfunction C() {}\nObject.setPrototypeOf(C.prototype, Base.prototype);\nvar req = Object.create(http.IncomingMessage.prototype);\nvar app = {};\nmixin(app, EventEmitter.prototype, false);\nvar o = {};\no.__proto__ = Base.prototype;\nfunction use() { var b = new Base(); b.go(); }\nfunction handle(req, res) { Object.setPrototypeOf(req, app.request); var tmp = Object.create(Base.prototype); }\n"),
+        ]);
+        let rel = |c: &str, b: &str| m.classes.iter().find(|x| x.name == c).map(|x| x.bases.iter().zip(&x.rels).any(|(n, r)| n == b && !r.is_empty())).unwrap_or(false);
+        assert!(rel("A", "Base") && rel("B", "Base") && rel("C", "Base") && rel("o", "Base"));
+        assert!(rel("req", "IncomingMessage") && rel("app", "EventEmitter"));
+        assert!(!m.classes.iter().any(|c| c.name == "tmp") && !rel("req", "request"), "per-call prototype changes inside a function are not inheritance");
+        assert!(m.classes.iter().any(|c| c.name == "Base" && c.kind == "class (prototype)"));
+        assert!(has(&m, "use", "Base.go"), "{:?}", edges(&m, false));
+        assert!(has(&m, "use", "Base"), "constructor function: {:?}", edges(&m, false));
+    }
+
+    #[test]
+    fn go_typed_receivers_and_package_scope() {
+        let m = run("go", &[
+            ("go.mod", "module example.com/g\n"),
+            ("context.go", "package gin\n\ntype Context struct{ Writer ResponseWriter }\n\nfunc (c *Context) JSON(code int) {}\nfunc (c *Context) Status(code int) {}\n\nfunc Default() *Engine { return nil }\n\ntype Engine struct{}\n"),
+            ("errors.go", "package gin\n\ntype Error struct{}\n\nfunc (e Error) JSON() any { return nil }\n"),
+            ("response.go", "package gin\n\ntype ResponseWriter interface{ Status() int }\ntype responseWriter struct{}\n\nfunc (w *responseWriter) Status() int { return 0 }\n"),
+            ("binding/binding.go", "package binding\n\nfunc Default(m string) int { return 0 }\n"),
+            ("handler.go", "package gin\n\nimport \"example.com/g/binding\"\n\nfunc handle(c *Context) {\n\tc.JSON(200)\n\tc.Writer.Status()\n\t_ = Default()\n\t_ = binding.Default(\"x\")\n\te := &Engine{}\n\t_ = e\n}\n"),
+        ]);
+        let e = edges(&m, false);
+        assert!(has(&m, "handle", "Context.JSON") && !has_any(&m, "handle", "Error.JSON"), "{e:?}");
+        assert!(!has_any(&m, "handle", "Context.Status"), "c.Writer.Status() is the writer's Status: {e:?}");
+        let def: Vec<String> = m.calls.iter().filter(|c| m.funcs[c.from].qual == "handle" && m.funcs[c.to].name == "Default").map(|c| m.files[m.funcs[c.to].file].path.clone()).collect();
+        assert!(def.contains(&"context.go".to_string()) && def.contains(&"binding/binding.go".to_string()) && def.len() == 2, "{def:?}");
+    }
+
+    #[test]
+    fn cpp_implicit_this_and_std_members() {
+        let m = run("cpp", &[
+            ("err.hpp", "namespace detail {\nclass parse_error { public: static int create(int id) { return id; } };\nint create(const char* s) { return 0; }\nvoid boom() { detail::parse_error::create(1); }\n}\n"),
+            ("a.hpp", "#include <vector>\nclass A {\n public:\n  bool is_array() const { return true; }\n  void f() { is_array(); stack.pop_back(); helper(); }\n  std::vector<int> stack;\n};\nclass B {\n public:\n  bool is_array() const { return false; }\n  void pop_back() {}\n};\nstatic void helper() {}\n"),
+        ]);
+        let e = edges(&m, false);
+        assert!(has(&m, "A.f", "A.is_array") && !has_any(&m, "A.f", "B.is_array") && !has_any(&m, "A.f", "B.pop_back"), "{e:?}");
+        assert!(has(&m, "A.f", "helper"), "{e:?}");
+        assert!(has(&m, "boom", "parse_error.create") && !has_any(&m, "boom", "create"), "nested qualifier: {e:?}");
+    }
+
+    #[test]
+    fn kotlin_java_csharp_rust_typed() {
+        let m = run("jvm", &[
+            ("okio/Buffer.kt", "package okio\nclass Buffer {\n  fun write(b: Int) {}\n  fun check(x: Boolean) {}\n}\nfun use() {\n  val b = Buffer()\n  b.write(1)\n  check(true)\n}\n"),
+            ("okio/test/DateTest.kt", "package okio\nclass DateTester { fun check(x: Boolean) {} }\n"),
+            ("okio/internal/Ext.kt", "package okio.internal\nimport okio.Buffer\nfun write(b: Int) {}\nfun Buffer.commonCopy() {\n  write(1)\n}\n"),
+            ("j/Main.java", "package j;\nclass Foo { void run() {} }\nclass Bar { void run() {} }\nclass Main { private Foo f; void go(Bar b) { f.run(); var x = new Foo(); x.run(); } }\n"),
+            ("cs/P.cs", "namespace P { class Sink { public void Emit() {} } class Other { public void Emit() {} } class Log { Sink _sink; void W() { _sink.Emit(); } } }\n"),
+            ("rs/src/main.rs", "struct Server; impl Server { fn new() -> Server { Server } fn serve(&self) {} }\nstruct Other; impl Other { fn serve(&self) {} }\nfn main() { let s = Server::new(); s.serve(); }\n"),
+        ]);
+        let e = edges(&m, false);
+        assert!(has(&m, "use", "Buffer.write") && !has_any(&m, "use", "DateTester.check") && !has_any(&m, "use", "Buffer.check"), "{e:?}");
+        assert!(has(&m, "commonCopy", "Buffer.write") && !has_any(&m, "commonCopy", "write"), "extension receiver is the implicit this: {e:?}");
+        assert!(has(&m, "Main.go", "Foo.run") && !has_any(&m, "Main.go", "Bar.run"), "{e:?}");
+        assert!(has(&m, "Log.W", "Sink.Emit") && !has_any(&m, "Log.W", "Other.Emit"), "{e:?}");
+        assert!(has(&m, "main", "Server.serve") && !has_any(&m, "main", "Other.serve"), "{e:?}");
+    }
+
+    #[test]
+    fn rust_module_paths_try_and_macros() {
+        let m = run("rsmod", &[
+            ("src/git.rs", "pub static HUB: std::sync::LazyLock<Repo> = std::sync::LazyLock::new(|| Repo);\npub struct Repo;\nimpl Repo {\n    pub fn open(p: &str) -> Result<Repo, ()> { Ok(Repo) }\n    pub fn blame(&self, f: &str) {}\n}\npub fn fnv(x: u64) -> u64 { x }\n"),
+            ("src/rules.rs", "pub fn check(x: i32) -> i32 { x }\n"),
+            ("src/other.rs", "pub fn check(x: i32) -> i32 { x }\n"),
+            ("src/main.rs", "mod git;\nuse git::HUB;\nmod rules;\nmod other;\nfn run() -> Result<(), ()> {\n    let r = git::Repo::open(\"x\")?;\n    r.blame(\"f\");\n    let s = format!(\"{}\", git::fnv(1));\n\n    println!(\"{}\", crate::rules::check(2));\n    Ok(())\n}\nfn main() { let _ = run(); }\nfn hub() { HUB.blame(\"g\"); }\n"),
+        ]);
+        let e = edges(&m, false);
+        assert!(has(&m, "run", "Repo.open") && has(&m, "run", "Repo.blame"), "try_expression + module path: {e:?}");
+        assert!(has(&m, "run", "fnv"), "call inside format!: {e:?}");
+        assert!(has(&m, "hub", "Repo.blame"), "imported static: {e:?}");
+        let chk: Vec<String> = m.calls.iter().filter(|c| m.funcs[c.from].qual == "run" && m.funcs[c.to].name == "check").map(|c| m.files[m.funcs[c.to].file].path.clone()).collect();
+        assert_eq!(chk, vec!["src/rules.rs".to_string()], "{e:?}");
+    }
+}
+
+#[cfg(test)]
+mod ast_dump {
+    /// CV_AST_LANG=kotlin CV_AST_SRC='...' cargo test ast_dump -- --nocapture --ignored
+    #[test]
+    #[ignore]
+    fn dump() {
+        let lang = std::env::var("CV_AST_LANG").unwrap_or_default();
+        let src = std::env::var("CV_AST_SRC").unwrap_or_default();
+        let l = super::lang_of(&format!("x.{lang}")).expect("lang ext");
+        let mut p = tree_sitter::Parser::new();
+        p.set_language(&l.grammar()).unwrap();
+        let t = p.parse(src.as_bytes(), None).unwrap();
+        println!("AST {}", t.root_node().to_sexp());
     }
 }

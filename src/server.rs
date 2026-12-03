@@ -531,23 +531,7 @@ fn list_dir(path: &str) -> Value {
 }
 
 fn map_trace(m: &scan::Model, t: &Value) -> Value {
-    let file_idx: HashMap<&str, usize> = m.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
-    let mut by_file: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (i, f) in m.funcs.iter().enumerate() { by_file.entry(f.file).or_default().push(i); }
-    let find = |f: &Value| -> Option<usize> {
-        let fi = *file_idx.get(f["file"].as_str()?)?;
-        let cands = by_file.get(&fi)?;
-        let name = f["name"].as_str().unwrap_or("");
-        let line = f["line"].as_u64().unwrap_or(0) as i64;
-        if name == "<module>" || ((name == "(anonymous)" || name.is_empty()) && line <= 1) {
-            return cands.iter().copied().find(|&i| m.funcs[i].kind == "module");
-        }
-        let short = name.rsplit('.').next().unwrap_or(name);
-        let named: Vec<usize> = cands.iter().copied().filter(|&i| m.funcs[i].name == short && m.funcs[i].kind != "module").collect();
-        let pool = if named.is_empty() { cands.iter().copied().filter(|&i| m.funcs[i].kind != "module").collect() } else { named };
-        let best = pool.into_iter().min_by_key(|&i| (m.funcs[i].line as i64 - line).abs())?;
-        if (m.funcs[best].line as i64 - line).abs() <= if m.funcs[best].name == short { 400 } else { 3 } { Some(best) } else { None }
-    };
+    let find = trace::finder(m);
     let empty = vec![];
     let edges: Vec<Value> = t["edges"].as_array().unwrap_or(&empty).iter().map(|e| json!({
         "from": find(&e["caller"]), "to": find(&e["callee"]), "count": e["count"], "caller": e["caller"], "callee": e["callee"]})).collect();

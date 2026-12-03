@@ -19,3 +19,5 @@ Guidance for AI coding agents working **on** this repository, and for agents tha
 - Constraints: one self-contained executable; no installers or runtimes; nothing injected into other processes; no packing or obfuscation; the server binds to 127.0.0.1 only and checks the token and Host header; nothing is written inside the analysed repository except by the explicit baseline-commit action.
 - When you change an HTTP endpoint, update `src/openapi.json` and regenerate `docs/openapi.yaml`.
 - Keep UI strings in both `en` and `ko` in `ui/app.js`.
+
+- Call-graph edges carry `how` (self, typed, static, import, package, …) and `evidence` (static, runtime-verified, runtime-only, guess). Name-only guesses are excluded unless you pass `--guesses true` (CLI) or `include_guesses: true` (MCP).

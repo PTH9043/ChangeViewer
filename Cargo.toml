@@ -1,6 +1,6 @@
 [package]
 name = "changeviewer"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "See the structure, call flow and changes of any local repository. One executable, zero install."
 license = "MIT"

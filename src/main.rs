@@ -28,7 +28,7 @@ QUERIES (JSON on stdout, schema \"changeviewer/1\"; pretty by default, --json = 
   changeviewer overview FOLDER
   changeviewer structure FOLDER [--kind classes|functions] [--filter TEXT] [--file PREFIX] [--offset N] [--limit N]
   changeviewer inheritance FOLDER [--focus CLASS] [--depth N] [--limit N]
-  changeviewer callgraph FOLDER SYMBOL [--direction callers|callees|both] [--depth N] [--limit N]
+  changeviewer callgraph FOLDER SYMBOL [--direction callers|callees|both] [--depth N] [--limit N] [--guesses true]
   changeviewer deps FOLDER [--level modules|files] [--file PREFIX] [--limit N]
   changeviewer changes FOLDER [--depth N]
   changeviewer diff FOLDER FILE [--commit ID]

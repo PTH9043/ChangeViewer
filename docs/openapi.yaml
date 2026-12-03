@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: ChangeViewer local API
-  version: 0.2.0
+  version: 0.2.1
   description: 'Local HTTP API of the ChangeViewer viewer. Listens on 127.0.0.1 only. Every /api request needs the per-run token in the X-CV-Token header (the viewer page embeds it) and a Host header of
     127.0.0.1:<port> or localhost:<port>. Ids: functions `f:<path>#<qualified name>[@line]`, classes `c:<path>#<Name>[@line]`, external bases `x:<Name>`.'
 servers:
