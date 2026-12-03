@@ -1,7 +1,16 @@
 //! ChangeViewer: open any local repository and see its structure, flow and changes.
+mod ailog;
+mod api;
+mod buildcheck;
+mod events;
 mod git;
+mod inherit;
+mod mcp;
+mod rules;
 mod scan;
 mod server;
+mod settings;
+mod stash;
 mod trace;
 
 use std::path::PathBuf;
@@ -11,8 +20,22 @@ const HELP: &str = "ChangeViewer — see the structure, call flow and changes of
 
 USAGE:
   changeviewer [FOLDER] [--port N] [--no-browser]   start the local viewer (default port 8765)
-  changeviewer scan FOLDER [--json FILE]           scan once and print a summary (benchmarks, CI)
+  changeviewer scan FOLDER [--json] [--out FILE]   scan once; summary (or JSON overview); --out writes the full model
   changeviewer trace [--repo DIR] -- CMD ARGS...   run a Python or Node.js program and record runtime calls
+  changeviewer mcp [FOLDER]                        Model Context Protocol server on stdio (for AI assistants)
+
+QUERIES (JSON on stdout, schema \"changeviewer/1\"; pretty by default, --json = one compact line):
+  changeviewer overview FOLDER
+  changeviewer structure FOLDER [--kind classes|functions] [--filter TEXT] [--file PREFIX] [--offset N] [--limit N]
+  changeviewer inheritance FOLDER [--focus CLASS] [--depth N] [--limit N]
+  changeviewer callgraph FOLDER SYMBOL [--direction callers|callees|both] [--depth N] [--limit N]
+  changeviewer deps FOLDER [--level modules|files] [--file PREFIX] [--limit N]
+  changeviewer changes FOLDER [--depth N]
+  changeviewer diff FOLDER FILE [--commit ID]
+  changeviewer symbol FOLDER QUERY [--limit N]
+  changeviewer blame FOLDER FILE
+  changeviewer traces FOLDER [--id ID]
+Exit codes: 0 ok, 1 error, 2 usage, 3 symbol/class not found.
   changeviewer --version | --help
 
 Everything stays on this computer: the viewer listens on 127.0.0.1 only.";
@@ -50,10 +73,22 @@ fn main() {
 
     match args.first().map(|s| s.as_str()) {
         Some("scan") => {
-            let Some(dir) = args.get(1) else { eprintln!("usage: changeviewer scan FOLDER [--json FILE]"); std::process::exit(2) };
+            let Some(dir) = args.get(1).filter(|a| !a.starts_with("--")) else { eprintln!("usage: changeviewer scan FOLDER [--json] [--out FILE]"); std::process::exit(2) };
             let t = Instant::now();
             let m = scan::scan(&PathBuf::from(dir), max_files);
             let ms = t.elapsed().as_millis();
+            if let Some(i) = args.iter().position(|a| a == "--out") {
+                let Some(out) = args.get(i + 1) else { eprintln!("--out needs a file"); std::process::exit(2) };
+                if let Err(e) = std::fs::write(out, serde_json::to_string(&m).unwrap_or_default()) { eprintln!("cannot write {out}: {e}"); std::process::exit(1); }
+            }
+            if args.iter().any(|a| a == "--json") {
+                let inh = inherit::build(&m);
+                let root = PathBuf::from(&m.root);
+                let mut v = api::overview(&api::Ctx { root: &root, m: &m, inh: &inh });
+                v["stats"]["wall_ms"] = serde_json::json!(ms);
+                println!("{}", serde_json::to_string(&v).unwrap_or_default());
+                return;
+            }
             let langs: Vec<String> = m.languages.iter().map(|(l, n)| format!("{l}:{n}")).collect();
             println!("folder      {}", m.root);
             println!("languages   {}", langs.join(" "));
@@ -67,11 +102,13 @@ fn main() {
             println!("entries     {}", m.entries.iter().take(8).map(|e| { let f = &m.funcs[e.func]; format!("{}:{} {}", m.files[f.file].path, f.line, f.qual) }).collect::<Vec<_>>().join(" | "));
             println!("time        {ms} ms (parse {} ms)", m.stats.parse_ms);
             if let Some(b) = peak_memory_bytes() { println!("peak memory {:.1} MB", b as f64 / 1048576.0); }
-            if let Some(i) = args.iter().position(|a| a == "--json") {
-                if let Some(out) = args.get(i + 1) {
-                    if let Err(e) = std::fs::write(out, serde_json::to_string(&m).unwrap_or_default()) { eprintln!("cannot write {out}: {e}"); std::process::exit(1); }
-                }
-            }
+        }
+        Some("mcp") => {
+            let dir = args.get(1).filter(|a| !a.starts_with("--")).map(PathBuf::from);
+            std::process::exit(mcp::run(dir.as_deref(), max_files));
+        }
+        Some(cmd @ ("overview" | "structure" | "inheritance" | "callgraph" | "deps" | "changes" | "diff" | "symbol" | "blame" | "traces")) => {
+            std::process::exit(query(cmd, &args[1..], max_files));
         }
         Some("trace") => {
             // PowerShell drops a bare `--`, so the separator is optional
@@ -102,5 +139,40 @@ fn main() {
             }
             std::process::exit(server::App::start(folder, port, browser, max_files));
         }
+    }
+}
+
+/// JSON query subcommands (same results as the MCP tools and the HTTP API).
+fn query(cmd: &str, rest: &[String], max_files: usize) -> i32 {
+    let mut pos: Vec<&str> = vec![];
+    let mut opts: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut compact = false;
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if a == "--json" { compact = true; }
+        else if let Some(k) = a.strip_prefix("--") { match rest.get(i + 1) { Some(v) => { opts.insert(k, v.as_str()); i += 1; } None => { eprintln!("--{k} needs a value"); return 2; } } }
+        else { pos.push(a); }
+        i += 1;
+    }
+    let need = match cmd { "callgraph" | "diff" | "symbol" | "blame" => 2, _ => 1 };
+    if pos.len() < need { eprintln!("usage: see changeviewer --help ({cmd} needs {})", if need == 2 { "FOLDER and one more argument" } else { "FOLDER" }); return 2; }
+    let root = PathBuf::from(pos[0]);
+    if !root.is_dir() { eprintln!("not a folder: {}", pos[0]); return 2; }
+    let mut args = serde_json::Map::new();
+    args.insert("path".into(), serde_json::json!(trace::canonical(&root).to_string_lossy()));
+    for (k, v) in &opts { args.insert((*k).into(), v.parse::<u64>().map(|n| serde_json::json!(n)).unwrap_or(serde_json::json!(v))); }
+    let tool = match cmd {
+        "overview" => "get_overview", "structure" => "get_structure", "inheritance" => "get_inheritance", "deps" => "get_dependencies", "changes" => "get_changes", "traces" => "get_runtime_trace",
+        "callgraph" => { args.insert("symbol".into(), serde_json::json!(pos[1])); "get_call_graph" }
+        "diff" => { args.insert("file".into(), serde_json::json!(pos[1])); "get_diff" }
+        "symbol" => { args.insert("query".into(), serde_json::json!(pos[1])); "find_symbol" }
+        "blame" => { args.insert("file".into(), serde_json::json!(pos[1])); "get_line_provenance" }
+        _ => unreachable!(),
+    };
+    let mut srv = mcp::Server::new(None, max_files);
+    match srv.call(tool, &serde_json::Value::Object(args)) {
+        Ok(v) => { println!("{}", if compact { serde_json::to_string(&v) } else { serde_json::to_string_pretty(&v) }.unwrap_or_default()); 0 }
+        Err(e) => { eprintln!("{}", serde_json::json!({"error": e})); if e.contains("not found") { 3 } else { 1 } }
     }
 }

@@ -1,6 +1,6 @@
 # ChangeViewer
 
-**Open any code folder and see how it fits together: modules, imports, classes, call flow and your uncommitted changes.** It's a single executable. There's nothing to install and no setup to do.
+**Open any code folder and see how it fits together: modules, imports, classes, inheritance, call flow and your uncommitted changes, including which lines an AI assistant wrote and what they affect.** It's a single executable. There's nothing to install and no setup to do. AI agents can use the same analysis through MCP, a JSON CLI or a local HTTP API.
 
 ![ChangeViewer demo](docs/demo.gif)
 
@@ -24,8 +24,10 @@ Command line:
 
 ```text
 changeviewer [FOLDER] [--port N] [--no-browser]   open the viewer (optionally on a folder)
-changeviewer scan FOLDER [--json out.json]        one-shot scan, prints a summary
+changeviewer scan FOLDER [--json] [--out FILE]    one-shot scan: summary, JSON overview, or the full model
 changeviewer trace [--repo DIR] -- python app.py  record runtime calls (Python / Node.js)
+changeviewer mcp [FOLDER]                         MCP server on stdio, for AI assistants
+changeviewer inheritance FOLDER --focus Flask     JSON queries, see "For AI agents and scripts"
 ```
 
 ## What it shows
@@ -36,9 +38,23 @@ changeviewer trace [--repo DIR] -- python app.py  record runtime calls (Python /
 | **Call flow** | A static call graph that starts from an entry point or any function you search for. You can show callees, callers or both, change the depth, and click any node to see its source |
 | **Dependencies** | A module-level import graph, plus a per-file list of imports and importers |
 | **Classes & functions** | A searchable inventory with base classes, methods and caller/callee counts |
-| **Changes** | Uncommitted files with syntax-highlighted diffs and the **functions your changes touch**, which link into the call graph |
+| **Inheritance** | Base classes, interfaces and derived types as a draggable graph (bases left, derived right) with `extends` / `implements` / `virtual` / Go `embeds` and implicit interface satisfaction. The detail panel lists overrides and shows the source; one click opens the file in your editor |
+| **Changes** | Uncommitted files with unified or **side-by-side** diffs. A gutter shows **per-line provenance**: the git blame commit and author, or *uncommitted*, plus an **AI** badge when Claude Code, Codex or Gemini CLI wrote the line (with the session and prompt). **Coding-rule issues** are marked inline. An **impact** panel shows the changed functions and classes, the callers that reach them and the subclasses that inherit them. **Baseline commit…** makes one local commit after a confirmation dialog (never pushes) |
 | **History** | Commits, with the files changed in each commit and their diffs |
+| **Archive** | Snapshots of uncommitted work, taken automatically a few seconds after files change, so intermediate states that never reached git can still be browsed and diffed against HEAD (view only) |
 | **Runtime** | Calls observed during a real run, overlaid on the static graph |
+
+Also:
+
+- **Build check** runs the detected build in a temporary copy of the folder (respecting `.gitignore`), so your files are never touched: Cargo, Go, CMake, npm (`--ignore-scripts`), Python (`compileall`, then `pytest` when installed), `dotnet build`, Visual Studio MSBuild (found with `vswhere`), Maven, Gradle and Make. It only starts after you press the button, streams its output, has a 10-minute timeout and can be stopped.
+- **Coding rules** for changed lines: line length (120), trailing whitespace, mixed tab/space indentation, line-ending consistency and banned patterns (merge-conflict markers by default). Put a `.changeviewer/rules.json` in the repository to change them:
+  ```json
+  { "max_line_length": 100, "trailing_whitespace": true, "indent": "spaces", "line_endings": "lf",
+    "banned": [{ "pattern": "console\\.log\\(", "message": "remove debug logging", "ext": ["js", "ts"] }] }
+  ```
+- **Ctrl+K** quick jump to any class, function, file, tab or command. **Project tabs** keep up to six folders one click away (the last four scans stay in memory).
+- **Live updates** without polling: a file watcher (ReadDirectoryChangesW / inotify / FSEvents) wakes the page as soon as files or AI logs change.
+- **Open in editor**: VS Code (`code --goto`), Visual Studio (`devenv /edit`), JetBrains (`idea --line`) or any command you set in **Settings**. It is started directly, without a shell.
 
 **Arrange it your way.** Both graphs can be edited by hand:
 
@@ -49,7 +65,7 @@ changeviewer trace [--repo DIR] -- python app.py  record runtime calls (Python /
 - Layouts are saved per repository in the app data folder (`%LOCALAPPDATA%\ChangeViewer\layouts`), never inside your repository.
 - Every panel divider can be dragged, both vertical and horizontal ones (lists, graph, details, source, diffs). Sizes are remembered, and double-clicking a divider resets it.
 
-Supported languages: **C, C++, C#, Python, JavaScript, TypeScript/TSX, Java, Go, Rust**. Parsing uses tree-sitter grammars compiled into the binary.
+Supported languages: **C, C++, C#, Python, JavaScript, TypeScript/TSX, Java, Kotlin, Go, Rust**. Parsing uses tree-sitter grammars compiled into the binary.
 
 Git is optional. Any folder works. Changes and history appear when the folder is a Git repository, and they're read through the built-in libgit2, so you don't need git on PATH.
 
@@ -69,6 +85,65 @@ Afterwards, open the folder and go to **Runtime**. Pick a trace, and *runtime ov
 - Tracing only launches your program through its own interpreter. Nothing is injected into, attached to or hooked into other processes.
 - Traces are saved under `%LOCALAPPDATA%\ChangeViewer\traces` (or `~/.local/share/changeviewer` on other systems). Set `CV_HOME` to change the location.
 
+## AI edit attribution (optional, off by default)
+
+Turn on **Settings → Attribute lines to AI coding assistants** and ChangeViewer reads the session logs that these tools already keep on your computer:
+
+| Tool | Folder it reads |
+|---|---|
+| Claude Code | `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`, `~/.config/claude/projects`) |
+| Codex CLI | `~/.codex/sessions` (or `$CODEX_HOME/sessions`) |
+| Gemini CLI | `~/.gemini/tmp` |
+
+- Only edits to files **inside the folder you opened** are used. Prompts are shown in the viewer only and never leave the computer. Logs are read, never written.
+- A line gets the AI badge when its text matches a line the assistant wrote and the line is uncommitted or was committed after that edit. Short lines such as `}` are ignored. It's a text match, not a guarantee: if you later retyped the same line yourself, it still matches.
+- Other locations: `CV_AI_LOG_DIRS="claude=DIR;codex=DIR;gemini=DIR"` (use `:` instead of `;` on macOS/Linux). Add `CV_AI_LOG_ONLY=1` to read only those.
+
+## For AI agents and scripts
+
+The same analysis is available without the UI. Results are JSON with schema `changeviewer/1` and stable ids:
+`f:<path>#<Class.method>` for functions, `c:<path>#<Name>` for classes and `x:<Name>` for bases outside the folder (`@line` is added when a name repeats in one file).
+
+**MCP server** (stdio, protocol 2025-06-18 / 2025-03-26 / 2024-11-05). Its tools are `scan_repo`, `get_overview`, `get_structure`, `get_inheritance`, `get_call_graph`, `get_dependencies`, `get_changes`, `get_diff`, `find_symbol`, `get_runtime_trace` and `get_line_provenance`. All of them are read-only.
+
+<details><summary>Claude Code / Claude Desktop / Cursor / Codex configuration</summary>
+
+Claude Code:
+```bash
+claude mcp add changeviewer -- C:\tools\changeviewer.exe mcp
+```
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`):
+```json
+{ "mcpServers": { "changeviewer": { "command": "C:\\tools\\changeviewer.exe", "args": ["mcp"] } } }
+```
+Codex CLI (`~/.codex/config.toml`):
+```toml
+[mcp_servers.changeviewer]
+command = "C:\\tools\\changeviewer.exe"
+args = ["mcp"]
+```
+Pass a folder (`"args": ["mcp", "D:\\code\\app"]`) to make `path` optional in every call.
+</details>
+
+**JSON CLI** (pretty by default, `--json` for one compact line; exit codes 0 ok, 1 error, 2 usage, 3 not found):
+
+```text
+changeviewer overview FOLDER
+changeviewer structure FOLDER [--kind classes|functions] [--filter TEXT] [--file PREFIX] [--offset N] [--limit N]
+changeviewer inheritance FOLDER [--focus CLASS] [--depth N] [--limit N]
+changeviewer callgraph FOLDER SYMBOL [--direction callers|callees|both] [--depth N] [--limit N]
+changeviewer deps FOLDER [--level modules|files] [--file PREFIX]
+changeviewer changes FOLDER [--depth N]          # changed functions/classes + impact
+changeviewer diff FOLDER FILE [--commit ID]      # with coding-rule issues
+changeviewer symbol FOLDER QUERY
+changeviewer blame FOLDER FILE                   # per-line provenance
+changeviewer traces FOLDER [--id ID]
+```
+
+**HTTP API**: while the viewer runs, `GET /openapi.json` describes every endpoint (also in [docs/openapi.yaml](docs/openapi.yaml)). `GET /api/query/<tool>?...` returns the same results as the MCP tools. Requests need the per-run `X-CV-Token` header and a `127.0.0.1`/`localhost` Host header, so other websites can't call the API.
+
+See also [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt).
+
 ## Limitations (please read)
 
 - **Static call graphs are approximate.** Calls are resolved by name using scope, `self`/`this`, imports and uniqueness. Some calls are missed or guessed:
@@ -81,7 +156,11 @@ Afterwards, open the folder and go to **Runtime**. Pick a trace, and *runtime ov
   
   Method calls on an unknown receiver with very common names (`append`, `get`, `push_back`, `then`, …) are never guessed.
   When a name matches several functions and there's nothing else to tell them apart, the call is skipped and counted as *ambiguous* in the Overview. Name-based guesses are drawn as dashed lines. Use runtime tracing to confirm what really happens.
-- JavaScript code built on prototypes or plain functions has no classes, so the class inventory can be empty. Call flow and imports still work.
+- JavaScript code built on prototypes or plain functions has no classes, so the class inventory and inheritance view can be empty (express is an example). Call flow and imports still work.
+- Inheritance is resolved by name: same file, then imported files, then the same folder. When several classes share a name, one is picked and the edge is marked as a guess. C++ templates (CRTP), Python metaclasses and mixins created at runtime aren't understood. Go interface satisfaction is inferred from method names only, not signatures. In Kotlin, `: Base` without `()` is treated as an interface unless the base class is in the folder.
+- Impact is static: callers come from the static call graph (same limits as above) and subclasses from the inheritance graph.
+- Build check runs real build commands, which can execute project code (tests, build scripts). Only run it on code you trust. MSBuild/C++ needs Visual Studio; Python only byte-compiles unless `pytest` is installed.
+- The archive only snapshots folders that are Git repositories, skips files over 2 MB and binary files, and only works while the viewer is running.
 - Import resolution covers:
   - relative JS/TS paths, but not `tsconfig` path aliases
   - Python packages
@@ -101,7 +180,7 @@ Afterwards, open the folder and go to **Runtime**. Pick a trace, and *runtime ov
 - Debug Adapter Protocol integration for step-level flow
 - `tsconfig` paths, CMake `compile_commands.json` includes and Python namespace packages
 - macOS and Linux release binaries, and code signing
-- AI-agent edit attribution (already available in the Python edition, see [`python/`](python/))
+- Signature-aware override and interface matching
 
 ## Build from source
 
@@ -158,11 +237,20 @@ MIT © 2026 PTH9043. The bundled highlight.js is BSD-3-Clause. See [LICENSE](LIC
 - **변경 사항 / 이력**: Git 변경과 diff를 보여 주고, **바뀐 함수**를 호출 흐름과 이어 줘요. 내장 libgit2를 써서 git을 따로 설치하지 않아도 돼요.
 - **직접 배치**: 노드를 끌어 옮길 수 있어요. Shift/Ctrl 클릭이나 Shift 드래그로 여러 개를 골라 함께 옮기면 연결선도 따라와요. 선을 끌면 꺾이고, 꺾은 점을 더블클릭하면 없어져요. 선택한 노드에 이어진 선만 강조돼요. **자동 배치**를 누르면 처음 배치로 돌아가요. 배치는 저장소별로 앱 데이터 폴더에 저장되고, 저장소 안에는 아무것도 쓰지 않아요.
 - **패널 크기 조절**: 모든 패널 경계선(세로·가로)을 끌어서 크기를 바꿀 수 있어요. 크기는 기억되고, 경계선을 더블클릭하면 원래대로 돌아가요.
+- **상속 구조**: 상위 클래스·인터페이스·하위 타입을 끌어 옮길 수 있는 그래프로 보여 줘요 (왼쪽 상위, 오른쪽 하위). extends / implements / virtual / Go 임베드와 암묵적 인터페이스 구현까지 표시하고, 오버라이드 목록과 소스를 같이 보여 줘요. C++, C#, Java, Kotlin, Python, TS/JS, Go를 지원해요.
+- **줄 단위 출처**: 변경 탭의 diff(한 줄 보기 / 나란히 보기) 옆에 git blame 커밋·작성자, 또는 "미커밋"이 표시되고, Claude Code·Codex·Gemini CLI가 쓴 줄에는 **AI** 배지와 세션·프롬프트가 붙어요. 이 기능은 기본으로 꺼져 있고, 설정에서 켜면 이 컴퓨터의 세션 로그 중 열린 폴더 안 파일 기록만 읽어요.
+- **영향 범위**: 바뀐 함수·클래스, 그 함수를 부르는 호출자, 그 클래스를 상속한 하위 클래스를 그래프로 보여 줘요.
+- **코딩 규칙 검사**: 줄 길이, 줄 끝 공백, 탭/스페이스 섞임, 줄바꿈 문자, 금지 패턴(기본은 충돌 마커)을 바뀐 줄에만 적용해서 diff 안에 표시해요. `.changeviewer/rules.json`으로 바꿀 수 있어요.
+- **빌드 검사**: 감지한 빌드(Cargo, Go, CMake, npm, Python, dotnet, MSBuild, Maven, Gradle, Make)를 임시 복사본에서 돌려요. 원본은 건드리지 않고, 버튼을 눌러야만 실행돼요. 출력은 실시간으로 보이고 시간 제한과 중지 버튼이 있어요.
+- **변경 보관함**: 커밋하지 않은 중간 상태를 파일이 바뀔 때마다 자동으로 압축 저장해요 (앱 데이터 폴더). 보기 전용이에요. **기준 커밋 만들기**는 확인 창을 거쳐 로컬 커밋 하나만 만들고, push는 하지 않아요.
+- **Ctrl+K 빠른 이동**, **프로젝트 탭**, **에디터에서 열기**(VS Code, Visual Studio, JetBrains, 직접 지정)를 지원해요.
+- **AI 에이전트 연동**: `changeviewer mcp`(MCP stdio 서버), `--json` CLI, `/openapi.json` HTTP API로 같은 분석 결과를 쓸 수 있어요. 설정 예시는 위 영어 섹션 "For AI agents and scripts"에 있어요.
 - **런타임**: `changeviewer trace -- python app.py` 또는 `-- node app.js`로 실행해 두면, 실제로 일어난 호출을 그래프 위에 겹쳐 보여 줘요. Python은 `sys.monitoring`/`sys.setprofile`, Node는 `--cpu-prof`처럼 공식 기능만 써요. 다른 프로세스에 주입하지 않아요.
 
 ### 한계
 
 - 정적 호출 그래프는 근사치예요. 동적 디스패치, 리플렉션, 콜백, 매크로·템플릿, 생성 코드를 거치는 호출은 빠지거나 이름으로 추정될 수 있어요. 후보가 여러 개라 고를 수 없는 호출은 그래프에 넣지 않고 "모호함"으로 세어 둬요. 정확하게 확인하려면 런타임 추적을 함께 써 주세요.
+- 상속 관계는 이름으로 찾아요. 같은 이름이 여러 개면 하나를 골라 "추정"으로 표시해요. AI 표시는 텍스트 일치 방식이라 같은 줄을 직접 다시 쳤어도 AI로 보일 수 있어요. 빌드 검사는 실제 빌드 명령(테스트·빌드 스크립트 포함)을 실행하니 믿을 수 있는 코드에만 써 주세요.
 - 지금 런타임 추적은 Python과 Node.js만 돼요. 배포 바이너리도 아직 Windows x64용만 있어요.
 
 기여와 이슈는 언제든 환영해요. 라이선스는 MIT예요.

@@ -8,14 +8,14 @@ use std::time::Instant;
 use tree_sitter::{Node, Parser};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Lang { Python, JavaScript, TypeScript, Tsx, Java, Go, Rust, C, Cpp, CSharp }
+pub enum Lang { Python, JavaScript, TypeScript, Tsx, Java, Go, Rust, C, Cpp, CSharp, Kotlin }
 
 impl Lang {
     pub fn label(self) -> &'static str {
         match self {
             Lang::Python => "Python", Lang::JavaScript => "JavaScript", Lang::TypeScript | Lang::Tsx => "TypeScript",
             Lang::Java => "Java", Lang::Go => "Go", Lang::Rust => "Rust", Lang::C => "C", Lang::Cpp => "C++",
-            Lang::CSharp => "C#",
+            Lang::CSharp => "C#", Lang::Kotlin => "Kotlin",
         }
     }
     fn grammar(self) -> tree_sitter::Language {
@@ -30,6 +30,7 @@ impl Lang {
             Lang::C => tree_sitter_c::LANGUAGE.into(),
             Lang::Cpp => tree_sitter_cpp::LANGUAGE.into(),
             Lang::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+            Lang::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
         }
     }
     fn js_like(self) -> bool { matches!(self, Lang::JavaScript | Lang::TypeScript | Lang::Tsx) }
@@ -48,6 +49,7 @@ pub fn lang_of(path: &str) -> Option<Lang> {
         "c" => Lang::C,
         "h" | "hh" | "hpp" | "hxx" | "cpp" | "cc" | "cxx" | "inl" | "ipp" => Lang::Cpp,
         "cs" => Lang::CSharp,
+        "kt" | "kts" => Lang::Kotlin,
         _ => return None,
     })
 }
@@ -95,6 +97,10 @@ pub struct Class {
     pub line: u32,
     pub end: u32,
     pub bases: Vec<String>,
+    /// relation per base, same order: extends | implements | virtual | embeds | "" (decided later from the target kind)
+    pub rels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
     pub methods: u32,
 }
 
@@ -162,7 +168,7 @@ pub struct Model {
 #[allow(dead_code)]
 struct RawImport { spec: String, names: Vec<String>, line: u32 }
 struct RawCall { caller: usize, name: String, recv: Option<String>, line: u32, ctor: bool }
-struct RawClass { name: String, kind: String, line: u32, end: u32, bases: Vec<String> }
+struct RawClass { name: String, kind: String, line: u32, end: u32, bases: Vec<(String, &'static str)>, members: Vec<String> }
 struct RawFunc { name: String, class: Option<String>, line: u32, end: u32, kind: &'static str }
 
 struct Parsed {
@@ -254,14 +260,19 @@ fn callee(n: Node, src: &[u8], depth: u32) -> Option<(String, Option<String>)> {
 /// Names in an inheritance clause (`class A(B, mod.C)` -> B, C).
 fn collect_bases(n: Node, src: &[u8], out: &mut Vec<String>) {
     let k = n.kind();
-    if matches!(k, "type_arguments" | "type_argument_list" | "keyword_argument" | "access_specifier" | "comment") { return; }
+    if matches!(k, "type_arguments" | "type_argument_list" | "template_argument_list" | "keyword_argument" | "access_specifier" | "comment" | "value_arguments" | "argument_list") { return; }
     if matches!(k, "attribute" | "member_expression" | "scoped_identifier" | "qualified_identifier"
         | "scoped_type_identifier" | "qualified_name" | "nested_type_identifier") {
         let t = last_segment(text(n, src));
         if !t.is_empty() { out.push(t); }
         return;
     }
-    if matches!(k, "generic_type" | "generic_name") {
+    if k == "subscript" {
+        // Python `Generic[T]`, `Mapping[str, int]`: the base is the subscripted value
+        if let Some(c) = n.child_by_field_name("value") { collect_bases(c, src, out); }
+        return;
+    }
+    if matches!(k, "generic_type" | "generic_name" | "template_type") {
         if let Some(c) = n.named_child(0) { collect_bases(c, src, out); }
         return;
     }
@@ -272,6 +283,31 @@ fn collect_bases(n: Node, src: &[u8], out: &mut Vec<String>) {
     }
     let mut cur = n.walk();
     for c in n.named_children(&mut cur) { collect_bases(c, src, out); }
+}
+
+fn typed_bases(n: Node, src: &[u8], rel: &'static str, out: &mut Vec<(String, &'static str)>) {
+    let mut v = vec![];
+    if n.kind() == "argument_list" {
+        // Python `class A(B, C, metaclass=M)`: the list itself is the base clause
+        let mut cur = n.walk();
+        for c in n.named_children(&mut cur) { collect_bases(c, src, &mut v); }
+    } else { collect_bases(n, src, &mut v); }
+    for b in v { if !out.iter().any(|(x, _)| *x == b) { out.push((b, rel)); } }
+}
+
+/// C++ `: public A, virtual protected B<T>` -> [(A, extends), (B, virtual)]
+fn cpp_bases(clause: Node, src: &[u8], out: &mut Vec<(String, &'static str)>) {
+    let mut virt = false;
+    let mut cur = clause.walk();
+    for c in clause.children(&mut cur) {
+        match c.kind() {
+            "," => virt = false,
+            "virtual" => virt = true,
+            "access_specifier" | ":" | "comment" => {}
+            _ if c.is_named() => typed_bases(c, src, if virt { "virtual" } else { "extends" }, out),
+            _ => {}
+        }
+    }
 }
 
 /// Name of a C/C++ function_definition from its declarator chain; returns (class, name).
@@ -343,10 +379,11 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
         let mut skip_children = false;
 
         // ---- classes / containers
-        let class_name: Option<(String, String, Vec<String>)> = match (lang, k) {
+        let mut members: Vec<String> = vec![];
+        let class_name: Option<(String, String, Vec<(String, &'static str)>)> = match (lang, k) {
             (Lang::Python, "class_definition") => n.child_by_field_name("name").map(|x| {
                 let mut b = vec![];
-                if let Some(s) = n.child_by_field_name("superclasses") { collect_bases(s, src, &mut b); }
+                if let Some(s) = n.child_by_field_name("superclasses") { typed_bases(s, src, "extends", &mut b); }
                 (text(x, src).to_string(), "class".to_string(), b)
             }),
             (l, "class_declaration" | "class" | "abstract_class_declaration" | "interface_declaration")
@@ -356,11 +393,31 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
                     let mut b = vec![];
                     let mut cur = n.walk();
                     for c in n.named_children(&mut cur) {
-                        if matches!(c.kind(), "class_heritage" | "extends_type_clause" | "extends_clause" | "implements_clause") {
-                            collect_bases(c, src, &mut b);
+                        match c.kind() {
+                            "class_heritage" => {
+                                let mut c2 = c.walk();
+                                let kids: Vec<Node> = c.named_children(&mut c2).collect();
+                                let typed = kids.iter().any(|x| matches!(x.kind(), "extends_clause" | "implements_clause"));
+                                if typed {
+                                    for x in kids {
+                                        match x.kind() { "extends_clause" => typed_bases(x, src, "extends", &mut b), "implements_clause" => typed_bases(x, src, "implements", &mut b), _ => {} }
+                                    }
+                                } else { typed_bases(c, src, "extends", &mut b); }
+                            }
+                            "extends_type_clause" | "extends_clause" => typed_bases(c, src, "extends", &mut b),
+                            "implements_clause" => typed_bases(c, src, "implements", &mut b),
+                            _ => {}
                         }
                     }
-                    (nm, if k == "interface_declaration" { "interface" } else { "class" }.to_string(), b)
+                    if let Some(body) = n.child_by_field_name("body") {
+                        let mut c2 = body.walk();
+                        for d in body.named_children(&mut c2) {
+                            if matches!(d.kind(), "method_signature" | "abstract_method_signature") {
+                                if let Some(x) = d.child_by_field_name("name") { members.push(text(x, src).to_string()); }
+                            }
+                        }
+                    }
+                    (nm, if k == "interface_declaration" { "interface" } else if k == "abstract_class_declaration" { "abstract class" } else { "class" }.to_string(), b)
                 })
             }
             (Lang::Java, "class_declaration" | "interface_declaration" | "enum_declaration" | "record_declaration")
@@ -369,35 +426,98 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
                 let mut b = vec![];
                 let mut cur = n.walk();
                 for c in n.named_children(&mut cur) {
-                    if matches!(c.kind(), "superclass" | "super_interfaces" | "extends_interfaces" | "base_list") {
-                        collect_bases(c, src, &mut b);
+                    match c.kind() {
+                        "superclass" => typed_bases(c, src, "extends", &mut b),
+                        "super_interfaces" => typed_bases(c, src, "implements", &mut b),
+                        "extends_interfaces" => typed_bases(c, src, "extends", &mut b),
+                        "base_list" => typed_bases(c, src, if k == "struct_declaration" { "implements" } else { "" }, &mut b),
+                        _ => {}
                     }
                 }
                 (text(x, src).to_string(), k.trim_end_matches("_declaration").to_string(), b)
             }),
+            (Lang::Kotlin, "class_declaration" | "object_declaration" | "companion_object") => {
+                let nm = n.child_by_field_name("name").map(|x| text(x, src).to_string())
+                    .or_else(|| if k == "companion_object" { Some("Companion".to_string()) } else { None });
+                nm.map(|nm| {
+                    let mut b = vec![];
+                    let mut kind = if k == "class_declaration" { "class" } else { "object" };
+                    let mut cur = n.walk();
+                    for c in n.children(&mut cur) {
+                        match c.kind() {
+                            "interface" => kind = "interface",
+                            "modifiers" => { let t = text(c, src); if t.contains("enum") { kind = "enum"; } else if t.contains("abstract") && kind == "class" { kind = "abstract class"; } }
+                            "delegation_specifiers" => {
+                                let mut c2 = c.walk();
+                                for d in c.named_children(&mut c2) {
+                                    let inner = d.named_child(0).unwrap_or(d);
+                                    let rel = if inner.kind() == "constructor_invocation" { "extends" } else { "implements" };
+                                    typed_bases(inner, src, rel, &mut b);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    (nm, kind.to_string(), b)
+                })
+            }
             (Lang::Cpp | Lang::C, "class_specifier" | "struct_specifier") if n.child_by_field_name("body").is_some() => {
                 n.child_by_field_name("name").map(|x| {
                     let mut b = vec![];
                     let mut cur = n.walk();
                     for c in n.named_children(&mut cur) {
-                        if c.kind() == "base_class_clause" { collect_bases(c, src, &mut b); }
+                        if c.kind() == "base_class_clause" { cpp_bases(c, src, &mut b); }
+                    }
+                    // member function declarations (`virtual void draw() = 0;`) so overrides work for header-only classes
+                    if let Some(body) = n.child_by_field_name("body") {
+                        let mut c2 = body.walk();
+                        for d in body.named_children(&mut c2) {
+                            if !matches!(d.kind(), "field_declaration" | "declaration") { continue; }
+                            let mut decl = d.child_by_field_name("declarator");
+                            while let Some(x) = decl {
+                                if x.kind() == "function_declarator" {
+                                    if let Some(nm) = x.child_by_field_name("declarator") { let t = last_segment(text(nm, src)); if !t.is_empty() && !members.contains(&t) { members.push(t); } }
+                                    break;
+                                }
+                                decl = x.child_by_field_name("declarator");
+                            }
+                        }
                     }
                     (last_segment(text(x, src)), k.trim_end_matches("_specifier").to_string(), b)
                 })
             }
             (Lang::Go, "type_spec") => {
-                let t = n.child_by_field_name("type").map(|t| t.kind()).unwrap_or("");
-                if t == "struct_type" || t == "interface_type" {
+                let t = n.child_by_field_name("type");
+                let tk = t.map(|t| t.kind()).unwrap_or("");
+                if tk == "struct_type" || tk == "interface_type" {
+                    let t = t.unwrap();
+                    let mut b = vec![];
+                    let mut stack2 = vec![t];
+                    while let Some(x) = stack2.pop() {
+                        match x.kind() {
+                            "field_declaration" => {
+                                if x.child_by_field_name("name").is_none() {
+                                    if let Some(ty) = x.child_by_field_name("type") { typed_bases(ty, src, "embeds", &mut b); }
+                                }
+                            }
+                            "type_elem" | "constraint_elem" | "interface_type_name" => typed_bases(x, src, "embeds", &mut b),
+                            "method_elem" | "method_spec" => { if let Some(m) = x.child_by_field_name("name") { members.push(text(m, src).to_string()); } }
+                            _ => { let mut c2 = x.walk(); for c in x.named_children(&mut c2) { stack2.push(c); } }
+                        }
+                    }
                     n.child_by_field_name("name").map(|x| (text(x, src).to_string(),
-                        if t == "struct_type" { "struct" } else { "interface" }.to_string(), vec![]))
+                        if tk == "struct_type" { "struct" } else { "interface" }.to_string(), b))
                 } else { None }
             }
-            (Lang::Rust, "struct_item" | "enum_item" | "trait_item") => n.child_by_field_name("name")
-                .map(|x| (text(x, src).to_string(), k.trim_end_matches("_item").to_string(), vec![])),
+            (Lang::Rust, "struct_item" | "enum_item" | "trait_item") => n.child_by_field_name("name").map(|x| {
+                let mut b = vec![];
+                if k == "trait_item" { if let Some(bb) = n.child_by_field_name("bounds") { typed_bases(bb, src, "extends", &mut b); } }
+                (text(x, src).to_string(), k.trim_end_matches("_item").to_string(), b)
+            }),
             _ => None,
         };
         if let Some((name, kind, bases)) = class_name {
-            p.classes.push(RawClass { name: name.clone(), kind, line: line(n), end: end_line(n), bases });
+            p.classes.push(RawClass { name: name.clone(), kind, line: line(n), end: end_line(n), bases, members });
             class_names.push(name);
             child_ctx.class = Some(class_names.len() - 1);
         }
@@ -428,6 +548,7 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
                 });
                 (recv, text(x, src).to_string())
             }),
+            (Lang::Kotlin, "function_declaration") => n.child_by_field_name("name").map(|x| (None, text(x, src).to_string())),
             (Lang::Rust, "function_item") => n.child_by_field_name("name").map(|x| (None, text(x, src).to_string())),
             (Lang::C | Lang::Cpp, "function_definition") => c_function_name(n, src),
             _ => None,
@@ -487,6 +608,16 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
                 p.packages.push(t.to_string());
                 skip_children = true;
             }
+            (Lang::Kotlin, "import") => {
+                let t = text(n, src).trim_start_matches("import").trim();
+                let t = t.split(" as ").next().unwrap_or(t).trim().to_string();
+                p.imports.push(RawImport { spec: t, names: vec![], line: line(n) });
+                skip_children = true;
+            }
+            (Lang::Kotlin, "package_header") => {
+                if let Some(c) = n.named_child(0) { p.packages.push(text(c, src).to_string()); }
+                skip_children = true;
+            }
             (Lang::Go, "import_spec") => {
                 if let Some(s) = n.child_by_field_name("path") {
                     p.imports.push(RawImport { spec: unquote(text(s, src)), names: vec![], line: line(n) });
@@ -539,6 +670,7 @@ fn parse_file(path: &str, lang: Lang, source: &str, parser: &mut Parser) -> Pars
             (Lang::Go | Lang::Rust | Lang::C | Lang::Cpp, "call_expression") => n.child_by_field_name("function").map(|f| (f, false)),
             (Lang::Cpp, "new_expression") => n.child_by_field_name("type").map(|f| (f, true)),
             (Lang::CSharp, "invocation_expression") => n.child_by_field_name("function").map(|f| (f, false)),
+            (Lang::Kotlin, "call_expression") => n.named_child(0).map(|f| (f, false)),
             _ => None,
         };
         if let Some((f, ctor)) = call {
@@ -774,10 +906,12 @@ fn resolve_import(ix: &Index, parsed: &[Parsed], fi: usize, imp: &RawImport) -> 
             }
             (vec![], None)
         }
-        Lang::Java => {
+        Lang::Java | Lang::Kotlin => {
             let spec = imp.spec.trim_end_matches(".*");
-            let rel = format!("{}.java", spec.replace('.', "/"));
-            if let Some(&i) = ix.by_path.iter().find(|(k, _)| k.ends_with(&rel)).map(|(_, v)| v) { return (vec![i], None); }
+            for ext in ["java", "kt"] {
+                let rel = format!("{}.{ext}", spec.replace('.', "/"));
+                if let Some(&i) = ix.by_path.iter().find(|(k, _)| k.ends_with(&rel)).map(|(_, v)| v) { return (vec![i], None); }
+            }
             if imp.spec.ends_with(".*") {
                 if let Some(v) = ix.namespaces.get(spec) { return (v.iter().copied().take(12).collect(), None); }
             }
@@ -947,7 +1081,7 @@ pub fn scan(root: &Path, max_files: usize) -> Model {
             funcs.push(Func { name: f.name.clone(), qual, class: f.class.clone(), file: fi, line: f.line, end: f.end, kind: f.kind });
         }
         for c in &p.classes {
-            classes.push(Class { name: c.name.clone(), kind: c.kind.clone(), file: fi, line: c.line, end: c.end, bases: c.bases.clone(), methods: 0 });
+            classes.push(Class { name: c.name.clone(), kind: c.kind.clone(), file: fi, line: c.line, end: c.end, bases: c.bases.iter().map(|b| b.0.clone()).collect(), rels: c.bases.iter().map(|b| b.1.to_string()).collect(), members: c.members.clone(), methods: 0 });
         }
     }
     // Rust `impl Trait for Type` and Go/Rust methods attached by name
@@ -955,7 +1089,7 @@ pub fn scan(root: &Path, max_files: usize) -> Model {
     for (i, c) in classes.iter().enumerate() { class_by_name.entry(c.name.clone()).or_default().push(i); }
     for p in &parsed {
         for (ty, tr) in &p.impls {
-            if let Some(v) = class_by_name.get(ty) { for &ci in v { if !classes[ci].bases.contains(tr) { classes[ci].bases.push(tr.clone()); } } }
+            if let Some(v) = class_by_name.get(ty) { for &ci in v { if !classes[ci].bases.contains(tr) { classes[ci].bases.push(tr.clone()); classes[ci].rels.push("implements".into()); } } }
         }
     }
     for f in &funcs {

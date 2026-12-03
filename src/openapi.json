@@ -1,0 +1,1503 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "ChangeViewer local API",
+  "version": "0.2.0",
+  "description": "Local HTTP API of the ChangeViewer viewer. Listens on 127.0.0.1 only. Every /api request needs the per-run token in the X-CV-Token header (the viewer page embeds it) and a Host header of 127.0.0.1:<port> or localhost:<port>. Ids: functions `f:<path>#<qualified name>[@line]`, classes `c:<path>#<Name>[@line]`, external bases `x:<Name>`."
+ },
+ "servers": [
+  {
+   "url": "http://127.0.0.1:8765"
+  }
+ ],
+ "components": {
+  "securitySchemes": {
+   "token": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-CV-Token"
+   }
+  }
+ },
+ "security": [
+  {
+   "token": []
+  }
+ ],
+ "paths": {
+  "/api/state": {
+   "get": {
+    "summary": "Server state: version, open folder, scan progress, recent folders",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/open": {
+   "post": {
+    "summary": "Open (scan) a folder",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "path"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/rescan": {
+   "post": {
+    "summary": "Rescan the open folder",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/model": {
+   "get": {
+    "summary": "Full scan model (files, modules, classes, functions, calls, imports)",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/file": {
+   "get": {
+    "summary": "Read a file inside the open folder",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "description": "relative path",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/inheritance": {
+   "get": {
+    "summary": "Full inheritance graph (nodes, edges with rel, overrides)",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/impact": {
+   "get": {
+    "summary": "Uncommitted changes and their impact (callers, subclasses)",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "depth",
+      "in": "query",
+      "required": false,
+      "description": "caller depth (default 2)",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/provenance": {
+   "get": {
+    "summary": "Per-line provenance: git blame plus AI attribution when enabled",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "description": "relative path",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/ai": {
+   "get": {
+    "summary": "AI coding-assistant edits that touched this folder (only when enabled in settings)",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/settings": {
+   "get": {
+    "summary": "Read settings",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   },
+   "post": {
+    "summary": "Change settings",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "ai_attribution": {
+          "type": "boolean"
+         },
+         "editor": {
+          "type": "string",
+          "enum": [
+           "vscode",
+           "visualstudio",
+           "jetbrains",
+           "custom"
+          ]
+         },
+         "editor_command": {
+          "type": "string"
+         }
+        },
+        "required": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/open-editor": {
+   "post": {
+    "summary": "Open a file at a line in the configured editor",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "line": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "path"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/git/status": {
+   "get": {
+    "summary": "Working-tree status and changed function indexes",
+    "tags": [
+     "git"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/git/diff": {
+   "get": {
+    "summary": "Diff of one file (working tree vs HEAD, or a commit) with coding-rule issues",
+    "tags": [
+     "git"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "description": "relative path",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "commit",
+      "in": "query",
+      "required": false,
+      "description": "commit id (optional)",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/git/log": {
+   "get": {
+    "summary": "Commit history",
+    "tags": [
+     "git"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "max commits",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/git/commit": {
+   "get": {
+    "summary": "Files changed by a commit",
+    "tags": [
+     "git"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "description": "commit id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/baseline": {
+   "post": {
+    "summary": "Create a local baseline commit of all current changes. Without confirm=true it only returns a preview. Never pushes.",
+    "tags": [
+     "git"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "message": {
+          "type": "string"
+         },
+         "confirm": {
+          "type": "boolean"
+         }
+        },
+        "required": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/stash": {
+   "get": {
+    "summary": "Change-archive timeline (snapshots of uncommitted work)",
+    "tags": [
+     "archive"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   },
+   "post": {
+    "summary": "Take a snapshot now",
+    "tags": [
+     "archive"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/stash/file": {
+   "get": {
+    "summary": "Content of a file in a snapshot and its diff against HEAD (view only)",
+    "tags": [
+     "archive"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "oid",
+      "in": "query",
+      "required": true,
+      "description": "object id from the timeline",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "description": "relative path",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/build/plan": {
+   "get": {
+    "summary": "Detected build systems and the commands a build check would run",
+    "tags": [
+     "build"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/build/run": {
+   "post": {
+    "summary": "Run a build check in a temporary copy (requires confirm=true)",
+    "tags": [
+     "build"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "confirm": {
+          "type": "boolean"
+         },
+         "index": {
+          "type": "integer"
+         },
+         "timeout_s": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "confirm"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/build/status": {
+   "get": {
+    "summary": "Build check state and output lines from an offset",
+    "tags": [
+     "build"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "first output line",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/build/cancel": {
+   "post": {
+    "summary": "Cancel the running build check",
+    "tags": [
+     "build"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/rules": {
+   "get": {
+    "summary": "Coding rules in effect (.changeviewer/rules.json or defaults)",
+    "tags": [
+     "build"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/events": {
+   "get": {
+    "summary": "Long-poll: returns when a counter (tree, ai, build, stash) differs from the given values, or after 25 s",
+    "tags": [
+     "viewer"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "tree",
+      "in": "query",
+      "required": false,
+      "description": "last seen value",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "ai",
+      "in": "query",
+      "required": false,
+      "description": "last seen value",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "build",
+      "in": "query",
+      "required": false,
+      "description": "last seen value",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "stash",
+      "in": "query",
+      "required": false,
+      "description": "last seen value",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/traces": {
+   "get": {
+    "summary": "Recorded runtime traces",
+    "tags": [
+     "runtime"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/trace": {
+   "get": {
+    "summary": "One runtime trace mapped onto the scan",
+    "tags": [
+     "runtime"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "description": "trace id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/overview": {
+   "get": {
+    "summary": "Query `overview` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    }
+   }
+  },
+  "/api/query/structure": {
+   "get": {
+    "summary": "Query `structure` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "description": "classes | functions",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "name substring",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "file",
+      "in": "query",
+      "required": false,
+      "description": "path prefix",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/inheritance": {
+   "get": {
+    "summary": "Query `inheritance` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "focus",
+      "in": "query",
+      "required": false,
+      "description": "class name or id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "depth",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/call_graph": {
+   "get": {
+    "summary": "Query `call_graph` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "symbol",
+      "in": "query",
+      "required": true,
+      "description": "function name, Class.method or id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "direction",
+      "in": "query",
+      "required": false,
+      "description": "callers | callees | both",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "depth",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/dependencies": {
+   "get": {
+    "summary": "Query `dependencies` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "level",
+      "in": "query",
+      "required": false,
+      "description": "modules | files",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "file",
+      "in": "query",
+      "required": false,
+      "description": "path prefix",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/changes": {
+   "get": {
+    "summary": "Query `changes` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "depth",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/diff": {
+   "get": {
+    "summary": "Query `diff` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "file",
+      "in": "query",
+      "required": true,
+      "description": "relative path",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "commit",
+      "in": "query",
+      "required": false,
+      "description": "commit id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/find_symbol": {
+   "get": {
+    "summary": "Query `find_symbol` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "query",
+      "in": "query",
+      "required": true,
+      "description": "name",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/runtime_trace": {
+   "get": {
+    "summary": "Query `runtime_trace` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "description": "trace id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/query/line_provenance": {
+   "get": {
+    "summary": "Query `line_provenance` on the open folder (same result as the MCP tool and the CLI)",
+    "tags": [
+     "query"
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "missing or wrong X-CV-Token"
+     },
+     "409": {
+      "description": "no folder open or scan still running"
+     }
+    },
+    "parameters": [
+     {
+      "name": "file",
+      "in": "query",
+      "required": true,
+      "description": "relative path",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

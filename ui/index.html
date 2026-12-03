@@ -13,10 +13,14 @@
 <header id="top">
   <div class="brand"><img src="/favicon.svg" alt=""> ChangeViewer</div>
   <button id="openBtn" class="primary" type="button" data-i18n="openFolder">Open folder</button>
-  <div id="repoName" class="repo-name"></div>
+  <div id="projTabs" class="proj-tabs"></div>
+  <div id="repoName" class="repo-name" hidden></div>
   <div id="badges" class="badges"></div>
   <div class="spacer"></div>
+  <button id="paletteBtn" type="button" title="Ctrl+K"><span data-i18n="quickJump">Quick jump</span> <kbd>Ctrl K</kbd></button>
+  <button id="buildBtn" type="button" data-i18n="buildCheck" hidden>Build check</button>
   <button id="rescanBtn" type="button" data-i18n="rescan" hidden>Rescan</button>
+  <button id="settingsBtn" type="button" data-i18n="settings">Settings</button>
   <button id="langBtn" type="button" title="Language">한국어</button>
 </header>
 <nav id="tabs" hidden>
@@ -24,8 +28,10 @@
   <button data-tab="flow" data-i18n="tabFlow">Call flow</button>
   <button data-tab="deps" data-i18n="tabDeps">Dependencies</button>
   <button data-tab="inventory" data-i18n="tabInventory">Classes &amp; functions</button>
+  <button data-tab="inherit" data-i18n="tabInherit">Inheritance</button>
   <button data-tab="changes" data-i18n="tabChanges">Changes</button>
   <button data-tab="history" data-i18n="tabHistory">History</button>
+  <button data-tab="archive" data-i18n="tabArchive">Archive</button>
   <button data-tab="runtime" data-i18n="tabRuntime">Runtime</button>
 </nav>
 <main id="main">
@@ -77,18 +83,51 @@
     </div>
     <aside id="invDetail" class="detail"></aside>
   </section>
-  <section id="tab-changes" class="view tab split2" hidden>
+  <section id="tab-inherit" class="view tab split3" hidden>
+    <aside class="side">
+      <input id="inhSearch" type="search" data-i18n-ph="searchClasses" placeholder="Search classes…">
+      <div id="inhList" class="list"></div>
+    </aside>
+    <div class="canvas-wrap">
+      <div class="toolbar">
+        <label><span data-i18n="depth">Depth</span> <select id="inhDepth"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>6</option></select></label>
+        <label class="chk"><input id="inhExternal" type="checkbox" checked> <span data-i18n="showExternal">external bases</span></label>
+        <button id="inhFit" type="button" data-i18n="fit">Fit</button>
+        <button id="inhReset" type="button" data-i18n="autoLayout">Auto layout</button>
+        <span id="inhInfo" class="dim"></span>
+      </div>
+      <svg id="inhSvg" class="graph" tabindex="0"></svg>
+      <div id="inhLegend" class="legend"></div>
+    </div>
+    <aside id="inhDetail" class="detail"></aside>
+  </section>
+  <section id="tab-changes" class="view tab split3" hidden>
     <aside class="side wide"><div id="changesHead"></div><div id="changesList" class="list"></div></aside>
     <div id="changesDiff" class="diff-wrap"></div>
+    <aside id="impactPane" class="detail impact">
+      <div class="section-title" data-i18n="impactTitle">Impact of these changes</div>
+      <div id="impactSummary" class="dim"></div>
+      <svg id="impactSvg" class="graph small" tabindex="0"></svg>
+      <div id="impactList"></div>
+    </aside>
   </section>
   <section id="tab-history" class="view tab split3h" hidden>
     <aside class="side wide"><div id="historyList" class="list"></div></aside>
     <aside class="side"><div id="historyFiles" class="list"></div></aside>
     <div id="historyDiff" class="diff-wrap"></div>
   </section>
+  <section id="tab-archive" class="view tab split3h" hidden>
+    <aside class="side wide"><div id="archiveHead"></div><div id="archiveList" class="list"></div></aside>
+    <aside class="side"><div id="archiveFiles" class="list"></div></aside>
+    <div id="archiveDiff" class="diff-wrap"></div>
+  </section>
   <section id="tab-runtime" class="view tab" hidden><div id="runtimeBody" class="page"></div></section>
 </main>
 <dialog id="pickerDialog"><div id="dialogPicker" class="picker"></div><div class="dialog-actions"><button type="button" id="pickerClose" data-i18n="cancel">Cancel</button></div></dialog>
+<dialog id="buildDialog"><div id="buildBody"></div><div class="dialog-actions"><button type="button" id="buildCancel" data-i18n="stopBuild" hidden>Stop</button><button type="button" id="buildRun" class="primary" data-i18n="runBuild">Run build check</button><button type="button" id="buildClose" data-i18n="close">Close</button></div></dialog>
+<dialog id="settingsDialog"><div id="settingsBody"></div><div class="dialog-actions"><button type="button" id="settingsClose" data-i18n="close">Close</button></div></dialog>
+<dialog id="baselineDialog"><div id="baselineBody"></div><div class="dialog-actions"><button type="button" id="baselineCommit" class="primary" data-i18n="commitNow">Create commit</button><button type="button" id="baselineClose" data-i18n="cancel">Cancel</button></div></dialog>
+<dialog id="paletteDialog" class="palette"><input id="paletteInput" type="text" autocomplete="off" spellcheck="false" data-i18n-ph="paletteHint" placeholder="Jump to a class, function, file or command…"><div id="paletteList" class="list"></div></dialog>
 <div id="toast" role="status"></div>
 <div id="caption" hidden></div>
 <script src="/assets/hljs.min.js"></script>

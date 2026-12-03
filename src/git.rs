@@ -176,3 +176,57 @@ pub fn make_diff(rel: &str, old: &[u8], new: &[u8]) -> Diff {
     }
     d
 }
+
+#[derive(Serialize, Clone)]
+pub struct BlameLine { pub line: u32, pub commit: Option<String>, pub author: String, pub time: i64, pub summary: String }
+
+impl Repo {
+    /// Per-line provenance of the working-tree file (uncommitted lines have commit = None).
+    pub fn blame(&self, root: &Path, rel: &str) -> Option<Vec<BlameLine>> {
+        let full = self.to_repo(rel);
+        let mut opts = git2::BlameOptions::new();
+        let blame = self.repo.blame_file(Path::new(&full), Some(&mut opts)).ok();
+        let content = std::fs::read(root.join(rel)).ok()?;
+        let total = content.split(|&b| b == b'\n').count() as u32;
+        let mut out: Vec<BlameLine> = (1..=total).map(|l| BlameLine { line: l, commit: None, author: String::new(), time: 0, summary: String::new() }).collect();
+        let Some(blame) = blame else { return Some(out) };
+        let buf = blame.blame_buffer(&content).ok();
+        let b = buf.as_ref().unwrap_or(&blame);
+        let mut cache: std::collections::HashMap<git2::Oid, (String, i64, String)> = std::collections::HashMap::new();
+        for h in b.iter() {
+            let oid = h.final_commit_id();
+            let start = h.final_start_line() as u32;
+            let n = h.lines_in_hunk() as u32;
+            if oid.is_zero() { continue; }
+            let info = cache.entry(oid).or_insert_with(|| match self.repo.find_commit(oid) {
+                Ok(c) => (c.author().name().unwrap_or("").to_string(), c.time().seconds(), c.summary().unwrap_or("").to_string()),
+                Err(_) => (String::new(), 0, String::new()),
+            }).clone();
+            for l in start..start + n {
+                if let Some(x) = out.get_mut((l - 1) as usize) {
+                    x.commit = Some(oid.to_string()[..10].to_string()); x.author = info.0.clone(); x.time = info.1; x.summary = info.2.clone();
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Stage everything under the opened folder (respecting .gitignore) and commit it locally. Never pushes.
+    pub fn baseline_commit(&self, message: &str) -> Result<String, String> {
+        let sig = self.repo.signature().map_err(|_| "Git user.name / user.email are not set. Set them with `git config` first.".to_string())?;
+        let mut index = self.repo.index().map_err(|e| e.message().to_string())?;
+        let spec = if self.prefix.is_empty() { "*".to_string() } else { format!("{}*", self.prefix) };
+        index.add_all([spec.as_str()].iter(), git2::IndexAddOption::DEFAULT, None).map_err(|e| e.message().to_string())?;
+        index.update_all([spec.as_str()].iter(), None).map_err(|e| e.message().to_string())?;
+        index.write().map_err(|e| e.message().to_string())?;
+        let tree_id = index.write_tree().map_err(|e| e.message().to_string())?;
+        let tree = self.repo.find_tree(tree_id).map_err(|e| e.message().to_string())?;
+        let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        if let Some(p) = &parent { if p.tree_id() == tree_id { return Err("Nothing to commit: the working tree matches HEAD.".into()); } }
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        let oid = self.repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parents).map_err(|e| e.message().to_string())?;
+        Ok(oid.to_string())
+    }
+
+    pub fn head_blob(&self, rel: &str) -> Option<Vec<u8>> { self.blob_at(self.head_tree().as_ref(), &self.to_repo(rel)) }
+}

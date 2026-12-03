@@ -1,5 +1,5 @@
 //! Local web server: 127.0.0.1 only, per-run token, UI assets embedded in the binary.
-use crate::{git, scan, trace};
+use crate::{ailog, api, buildcheck, events::{Gens, HUB}, git, inherit, mcp, rules, scan, settings, stash, trace};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
@@ -13,12 +13,20 @@ const APP_CSS: &str = include_str!("../ui/app.css");
 const HLJS: &str = include_str!("../ui/hljs.min.js");
 const HLJS_CSS: &str = include_str!("../ui/hljs.css");
 const FAVICON: &str = include_str!("../ui/favicon.svg");
+const OPENAPI: &str = include_str!("openapi.json");
+
+struct Cached { model: Arc<scan::Model>, json: Arc<String>, inh: Arc<inherit::Inheritance> }
 
 #[derive(Default)]
 struct State {
     root: Option<PathBuf>,
     model: Option<Arc<scan::Model>>,
     model_json: Option<Arc<String>>,
+    inh: Option<Arc<inherit::Inheritance>>,
+    cache: Vec<(PathBuf, Cached)>,
+    ai: Option<(PathBuf, Arc<Mutex<ailog::Index>>)>,
+    build: Option<Arc<buildcheck::Runner>>,
+    build_seq: u64,
     scanning: bool,
     error: Option<String>,
     generation: u64,
@@ -111,6 +119,20 @@ impl App {
         if let Some(p) = initial {
             match app.open(&p) { Ok(_) => {}, Err(e) => eprintln!("{e}") }
         }
+        // change archive: snapshot uncommitted work a few seconds after files stop changing
+        let a2 = app.clone();
+        std::thread::spawn(move || {
+            let mut seen = HUB.get();
+            loop {
+                let g = HUB.wait(seen, std::time::Duration::from_secs(3600));
+                if g.tree == seen.tree { seen = g; continue; }
+                // debounce: wait until 3 s pass without new file events
+                let mut cur = g;
+                loop { let n = HUB.wait(cur, std::time::Duration::from_secs(3)); if n.tree == cur.tree { break; } cur = n; }
+                seen = HUB.get();
+                if let Some(r) = a2.state.lock().unwrap().root.clone() { if stash::snapshot(&r, "auto").is_some() { HUB.bump(|g| g.stash += 1); } }
+            }
+        });
         if open_browser && webbrowser::open(&url).is_err() { println!("Open {url} in your browser."); }
         for req in server.incoming_requests() {
             let app = app.clone();
@@ -125,36 +147,75 @@ impl App {
         let pb = PathBuf::from(&p);
         if !pb.is_dir() { return Err(format!("Folder not found: {p}")); }
         let canon = trace::canonical(&pb);
+        let hit = {
+            let st = self.state.lock().unwrap();
+            st.cache.iter().find(|(r, _)| *r == canon).map(|(_, c)| (c.model.clone(), c.json.clone(), c.inh.clone()))
+        };
         let generation_id = {
             let mut st = self.state.lock().unwrap();
             st.root = Some(canon.clone());
-            st.model = None;
-            st.model_json = None;
             st.error = None;
-            st.scanning = true;
             st.generation += 1;
+            st.ai = None;
+            match &hit {
+                Some((m, j, i)) => { st.model = Some(m.clone()); st.model_json = Some(j.clone()); st.inh = Some(i.clone()); st.scanning = false; }
+                None => { st.model = None; st.model_json = None; st.inh = None; st.scanning = true; }
+            }
             st.generation
         };
         save_recent(&canon.to_string_lossy());
+        self.rewatch(&canon);
+        if hit.is_some() { return Ok(canon.to_string_lossy().to_string()); }
+        self.rescan_in_background(canon.clone(), generation_id);
+        Ok(canon.to_string_lossy().to_string())
+    }
+
+    fn rescan_in_background(self: &Arc<Self>, root: PathBuf, generation_id: u64) {
         let app = self.clone();
-        let root = canon.clone();
         std::thread::spawn(move || {
             let model = scan::scan(&root, app.max_files);
-            let js = serde_json::to_string(&model).unwrap_or_else(|_| "{}".into());
+            let inh = Arc::new(inherit::build(&model));
+            let js = Arc::new(serde_json::to_string(&model).unwrap_or_else(|_| "{}".into()));
+            let model = Arc::new(model);
             let mut st = app.state.lock().unwrap();
+            st.cache.retain(|(r, _)| *r != root);
+            st.cache.push((root.clone(), Cached { model: model.clone(), json: js.clone(), inh: inh.clone() }));
+            if st.cache.len() > 4 { st.cache.remove(0); }
             if st.generation == generation_id {
-                st.model = Some(Arc::new(model));
-                st.model_json = Some(Arc::new(js));
+                st.model = Some(model);
+                st.model_json = Some(js);
+                st.inh = Some(inh);
                 st.scanning = false;
             }
         });
-        Ok(canon.to_string_lossy().to_string())
+    }
+
+    fn rewatch(&self, root: &Path) {
+        let ai_dirs = if settings::load().ai_attribution { ailog::sources().into_iter().map(|(_, d)| d).collect() } else { vec![] };
+        HUB.watch(root, ai_dirs);
+    }
+
+    fn ai_index(&self, root: &Path) -> Arc<Mutex<ailog::Index>> {
+        let mut st = self.state.lock().unwrap();
+        if let Some((r, ix)) = &st.ai { if r == root { return ix.clone(); } }
+        let ix = Arc::new(Mutex::new(ailog::Index::new(root)));
+        st.ai = Some((root.to_path_buf(), ix.clone()));
+        ix
+    }
+
+    fn ai_edits(&self, root: &Path) -> Option<Vec<ailog::Edit>> {
+        if !settings::load().ai_attribution { return None; }
+        let ix = self.ai_index(root);
+        let mut ix = ix.lock().unwrap();
+        ix.refresh();
+        Some(ix.edits())
     }
 
     fn snapshot(&self) -> (Option<PathBuf>, Option<Arc<scan::Model>>) {
         let st = self.state.lock().unwrap();
         (st.root.clone(), st.model.clone())
     }
+    fn inh(&self) -> Option<Arc<inherit::Inheritance>> { self.state.lock().unwrap().inh.clone() }
 
     fn handle(self: Arc<Self>, mut req: Request) {
         let url = req.url().to_string();
@@ -173,6 +234,7 @@ impl App {
                 "/assets/hljs.min.js" => send(req, 200, "text/javascript; charset=utf-8", HLJS.to_string()),
                 "/assets/hljs.css" => send(req, 200, "text/css; charset=utf-8", HLJS_CSS.to_string()),
                 "/favicon.svg" | "/favicon.ico" => send(req, 200, "image/svg+xml", FAVICON.to_string()),
+                "/openapi.json" => send(req, 200, "application/json; charset=utf-8", OPENAPI.to_string()),
                 _ => err(req, 404, "not found"),
             };
         }
@@ -216,7 +278,7 @@ impl App {
                 let Some(repo) = git::Repo::open(&r) else { return send_json(req, 200, &json!({"available": false})) };
                 let files = repo.status();
                 let changed = repo.changed_lines(&r, &files);
-                let funcs = model.map(|m| changed_functions(&m, &changed, &files)).unwrap_or_default();
+                let funcs = model.map(|m| api::changed_functions(&m, &changed, &files)).unwrap_or_default();
                 send_json(req, 200, &json!({"available": true, "branch": repo.branch(), "head": repo.head(), "files": files, "changed_funcs": funcs}))
             }
             "/api/git/diff" => {
@@ -225,7 +287,20 @@ impl App {
                 let p = q.get("path").cloned().unwrap_or_default();
                 if p.contains("..") { return err(req, 400, "bad path"); }
                 let d = match q.get("commit").filter(|c| !c.is_empty()) { Some(c) => repo.diff_commit(c, &p), None => Some(repo.diff_worktree(&r, &p)) };
-                match d { Some(d) => send_json(req, 200, &serde_json::to_value(d).unwrap()), None => err(req, 404, "commit not found") }
+                match d {
+                    Some(d) => {
+                        let mut v = serde_json::to_value(&d).unwrap();
+                        if q.get("commit").map(|c| c.is_empty()).unwrap_or(true) {
+                            let (rl, custom) = rules::load(&r);
+                            let added: Vec<u32> = d.hunks.iter().flat_map(|h| h.lines.iter().filter(|l| l.o == '+').filter_map(|l| l.new)).collect();
+                            let text = std::fs::read(r.join(&p)).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+                            v["issues"] = json!(rules::check(&rl, &p, &text, &added));
+                            v["rules"] = json!(if custom { ".changeviewer/rules.json" } else { "defaults" });
+                        }
+                        send_json(req, 200, &v)
+                    }
+                    None => err(req, 404, "commit not found"),
+                }
             }
             "/api/git/log" => {
                 let Some(r) = root else { return err(req, 400, "no folder open") };
@@ -261,6 +336,142 @@ impl App {
                 match trace::load(&r, q.get("id").map(|s| s.as_str()).unwrap_or("")) {
                     Some(t) => send_json(req, 200, &map_trace(&m, &t)),
                     None => err(req, 404, "trace not found"),
+                }
+            }
+            "/api/events" => {
+                let n = |k: &str| q.get(k).and_then(|v| v.parse().ok()).unwrap_or(0u64);
+                let seen = Gens { tree: n("tree"), ai: n("ai"), build: n("build"), stash: n("stash") };
+                let g = HUB.wait(seen, std::time::Duration::from_secs(25));
+                send_json(req, 200, &json!(g))
+            }
+            "/api/inheritance" => {
+                let (Some(m), Some(inh)) = (model, self.inh()) else { return err(req, 409, "scan not ready") };
+                let _ = m;
+                send_json(req, 200, &json!({"nodes": inh.nodes, "edges": inh.edges, "external_bases": inh.external_bases, "ambiguous": inh.ambiguous}))
+            }
+            "/api/impact" => {
+                let (Some(r), Some(m), Some(inh)) = (root, model, self.inh()) else { return err(req, 409, "scan not ready") };
+                let depth = q.get("depth").and_then(|v| v.parse().ok()).unwrap_or(2u32).min(6);
+                let Some(repo) = git::Repo::open(&r) else { return send_json(req, 200, &json!({"available": false})) };
+                let files = repo.status();
+                let lines = repo.changed_lines(&r, &files);
+                let funcs = api::changed_functions(&m, &lines, &files);
+                let imp = inherit::impact(&m, &inh, &funcs, &lines, depth);
+                send_json(req, 200, &json!({"available": true, "impact": imp, "changed_lines": lines}))
+            }
+            "/api/provenance" => {
+                let (Some(r), Some(m), Some(inh)) = (root, model, self.inh()) else { return err(req, 409, "scan not ready") };
+                let edits = self.ai_edits(&r);
+                match api::provenance(&api::Ctx { root: &r, m: &m, inh: &inh }, q.get("path").map(|s| s.as_str()).unwrap_or(""), edits.as_deref()) {
+                    Ok(v) => send_json(req, 200, &v), Err(e) => err(req, 400, &e),
+                }
+            }
+            "/api/ai" => {
+                let Some(r) = root else { return err(req, 400, "no folder open") };
+                let enabled = settings::load().ai_attribution;
+                let sources = ailog::source_info();
+                if !enabled { return send_json(req, 200, &json!({"enabled": false, "sources": sources, "edits": []})); }
+                let edits = self.ai_edits(&r).unwrap_or_default();
+                let list: Vec<Value> = edits.iter().rev().take(500).map(|e| json!({"tool": e.tool, "session": e.session, "time": e.time, "prompt": e.prompt, "file": e.file, "kind": e.kind, "added": e.added.len(), "removed": e.removed})).collect();
+                send_json(req, 200, &json!({"enabled": true, "sources": sources, "total": edits.len(), "edits": list}))
+            }
+            "/api/settings" => {
+                if body.is_null() { return send_json(req, 200, &json!(settings::load())); }
+                let mut cur = settings::load();
+                if let Some(b) = body["ai_attribution"].as_bool() { cur.ai_attribution = b; }
+                if let Some(e) = body["editor"].as_str() { cur.editor = e.to_string(); }
+                if let Some(e) = body["editor_command"].as_str() { cur.editor_command = e.to_string(); }
+                if settings::save(&cur).is_err() { return err(req, 500, "could not save settings"); }
+                if let Some(r) = &root { self.state.lock().unwrap().ai = None; self.rewatch(r); }
+                send_json(req, 200, &json!(cur))
+            }
+            "/api/open-editor" => {
+                let Some(r) = root else { return err(req, 400, "no folder open") };
+                let rel = body["path"].as_str().unwrap_or("");
+                if rel.is_empty() || rel.contains("..") { return err(req, 400, "bad path"); }
+                let full = r.join(rel);
+                if !full.is_file() { return err(req, 404, "file not found"); }
+                let line = body["line"].as_u64().unwrap_or(1) as u32;
+                let file = full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+                match settings::editor_argv(&settings::load(), &file, line).and_then(|argv| settings::open_editor(&argv).map(|_| argv)) {
+                    Ok(argv) => send_json(req, 200, &json!({"ok": true, "program": argv[0]})),
+                    Err(e) => err(req, 500, &e),
+                }
+            }
+            "/api/build/plan" => {
+                let (Some(r), Some(m)) = (root, model) else { return err(req, 409, "scan not ready") };
+                send_json(req, 200, &json!({"plans": buildcheck::plan(&r, &m), "detected": m.build.iter().map(|b| json!({"tool": b.tool, "file": b.file})).collect::<Vec<_>>()}))
+            }
+            "/api/build/run" => {
+                let (Some(r), Some(m)) = (root, model) else { return err(req, 409, "scan not ready") };
+                if body["confirm"] != json!(true) { return err(req, 400, "confirm must be true (the user has to approve running a build)"); }
+                let plans = buildcheck::plan(&r, &m);
+                let Some(plan) = plans.get(body["index"].as_u64().unwrap_or(0) as usize).cloned() else { return err(req, 400, "no runnable build system found"); };
+                let timeout = std::time::Duration::from_secs(body["timeout_s"].as_u64().unwrap_or(600).clamp(10, 3600));
+                let mut st = self.state.lock().unwrap();
+                if let Some(b) = &st.build { if matches!(b.job.lock().unwrap().state.as_str(), "copying" | "running") { return err(req, 409, "a build is already running"); } }
+                st.build_seq += 1;
+                let id = st.build_seq;
+                st.build = Some(buildcheck::start(r, plan, timeout, id, || HUB.bump(|g| g.build += 1)));
+                drop(st);
+                send_json(req, 200, &json!({"ok": true, "id": id}))
+            }
+            "/api/build/status" => {
+                let from = q.get("from").and_then(|v| v.parse().ok()).unwrap_or(0usize);
+                let b = self.state.lock().unwrap().build.clone();
+                match b {
+                    Some(b) => { let j = b.job.lock().unwrap(); let mut v = json!(&*j); v["output"] = json!(j.output.iter().skip(from).collect::<Vec<_>>()); v["lines"] = json!(j.output.len()); send_json(req, 200, &v) }
+                    None => send_json(req, 200, &json!({"state": "none"})),
+                }
+            }
+            "/api/build/cancel" => {
+                if let Some(b) = self.state.lock().unwrap().build.clone() { *b.cancel.lock().unwrap() = true; }
+                send_json(req, 200, &json!({"ok": true}))
+            }
+            "/api/rules" => {
+                let Some(r) = root else { return err(req, 400, "no folder open") };
+                let (rl, custom) = rules::load(&r);
+                send_json(req, 200, &json!({"rules": rl, "file": if custom { Some(".changeviewer/rules.json") } else { None }}))
+            }
+            "/api/stash" => {
+                let Some(r) = root else { return err(req, 400, "no folder open") };
+                if *req.method() == Method::Post {
+                    let snap = stash::snapshot(&r, "manual");
+                    if snap.is_some() { HUB.bump(|g| g.stash += 1); }
+                    return send_json(req, 200, &json!({"ok": true, "created": snap.is_some()}));
+                }
+                send_json(req, 200, &json!({"snapshots": stash::list(&r, 500), "git": git::Repo::open(&r).is_some()}))
+            }
+            "/api/stash/file" => {
+                let Some(r) = root else { return err(req, 400, "no folder open") };
+                let p = q.get("path").cloned().unwrap_or_default();
+                if p.contains("..") { return err(req, 400, "bad path"); }
+                let Some(new) = stash::read_object(&r, q.get("oid").map(|s| s.as_str()).unwrap_or("")) else { return err(req, 404, "snapshot object not found") };
+                let old = git::Repo::open(&r).and_then(|g| g.head_blob(&p)).unwrap_or_default();
+                let d = git::make_diff(&p, &old, &new);
+                send_json(req, 200, &json!({"text": String::from_utf8_lossy(&new), "diff_vs_head": d}))
+            }
+            "/api/baseline" => {
+                let Some(r) = root else { return err(req, 400, "no folder open") };
+                let Some(repo) = git::Repo::open(&r) else { return err(req, 404, "not a git repository") };
+                let files = repo.status();
+                if body["confirm"] != json!(true) { return send_json(req, 200, &json!({"preview": true, "files": files, "branch": repo.branch()})); }
+                let msg = body["message"].as_str().unwrap_or("").trim();
+                if msg.is_empty() { return err(req, 400, "enter a commit message"); }
+                match repo.baseline_commit(msg) {
+                    Ok(id) => { HUB.bump(|g| g.tree += 1); send_json(req, 200, &json!({"ok": true, "commit": id, "files": files.len(), "pushed": false})) }
+                    Err(e) => err(req, 400, &e),
+                }
+            }
+            p if p.starts_with("/api/query/") => {
+                let (Some(r), Some(m), Some(inh)) = (root, model, self.inh()) else { return err(req, 409, "scan not ready") };
+                let tool = &p["/api/query/".len()..];
+                let args = Value::Object(q.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+                let ctx = api::Ctx { root: &r, m: &m, inh: &inh };
+                let tool_name = if tool.starts_with("get_") || tool == "find_symbol" || tool == "scan_repo" { tool.to_string() } else { format!("get_{tool}") };
+                match mcp::dispatch(&tool_name, &args, &ctx) {
+                    Ok(v) => send_json(req, 200, &v),
+                    Err(e) => err(req, if e.contains("not found") || e.starts_with("unknown tool") { 404 } else { 400 }, &e),
                 }
             }
             _ => err(req, 404, "unknown api"),
@@ -317,24 +528,6 @@ fn list_dir(path: &str) -> Value {
     let code = std::fs::read_dir(&p).map(|rd| rd.flatten().any(|e| scan::lang_of(&e.file_name().to_string_lossy()).is_some())).unwrap_or(false);
     json!({"path": p.to_string_lossy(), "parent": p.parent().map(|x| x.to_string_lossy().to_string()), "entries": entries,
         "repo": p.join(".git").exists(), "has_code": code})
-}
-
-fn changed_functions(m: &scan::Model, changed: &std::collections::BTreeMap<String, Vec<u32>>, files: &[git::FileStatus]) -> Vec<usize> {
-    let file_idx: HashMap<&str, usize> = m.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
-    let mut by_file: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (i, f) in m.funcs.iter().enumerate() { if f.kind != "module" { by_file.entry(f.file).or_default().push(i); } }
-    let mut out = std::collections::BTreeSet::new();
-    for st in files {
-        let Some(&fi) = file_idx.get(st.path.as_str()) else { continue };
-        let Some(fs) = by_file.get(&fi) else { continue };
-        if st.status == "untracked" || st.status == "added" { out.extend(fs.iter().copied()); continue; }
-        for &l in changed.get(&st.path).map(|v| v.as_slice()).unwrap_or(&[]) {
-            if let Some(&best) = fs.iter().filter(|&&i| m.funcs[i].line <= l && l <= m.funcs[i].end).min_by_key(|&&i| m.funcs[i].end - m.funcs[i].line) {
-                out.insert(best);
-            }
-        }
-    }
-    out.into_iter().collect()
 }
 
 fn map_trace(m: &scan::Model, t: &Value) -> Value {

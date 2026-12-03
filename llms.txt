@@ -1,0 +1,14 @@
+# ChangeViewer
+
+> Single-executable, local code map for any repository: languages, build systems, modules, imports, classes, inheritance, static call graph, uncommitted changes with impact, per-line provenance (git blame + AI assistant attribution), coding-rule checks, build check in a temp copy, change archive, runtime traces. Usable from a browser UI, an MCP stdio server, a JSON CLI and a local HTTP API.
+
+## Docs
+- [README](README.md): features, download, limitations, configuration snippets for Claude Code / Claude Desktop / Cursor / Codex
+- [AGENTS.md](AGENTS.md): how agents should use it and how the code is organised
+- [OpenAPI](docs/openapi.yaml): local HTTP API (served at /openapi.json while the viewer runs)
+- [Benchmarks](docs/benchmark.md)
+
+## Interfaces
+- MCP: `changeviewer mcp [FOLDER]` with tools scan_repo, get_overview, get_structure, get_inheritance, get_call_graph, get_dependencies, get_changes, get_diff, find_symbol, get_runtime_trace, get_line_provenance
+- CLI: `changeviewer <overview|structure|inheritance|callgraph|deps|changes|diff|symbol|blame|traces> FOLDER [...] [--json]`
+- Ids: f:<path>#<qualified name>, c:<path>#<Name>, x:<Name>; schema "changeviewer/1"

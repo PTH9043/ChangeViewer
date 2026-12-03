@@ -31,6 +31,24 @@ const T = {
     noTraces: 'No traces yet for this folder.', hotEdges: 'Observed calls', hotFns: 'Hot functions', count: 'count', showInFlow: 'Show in call flow',
     nodesShown: 'nodes shown', truncated: 'limited to', noSelection: 'Click a node to see its code.', dropHint: 'Folder not found or not readable.',
     entry: 'entry', methods: 'methods', bases: 'Bases', where: 'Where', open2: 'Open', nothing: 'Nothing here.',
+    tabInherit: 'Inheritance', tabArchive: 'Archive', quickJump: 'Quick jump', buildCheck: 'Build check', settings: 'Settings', close: 'Close',
+    searchClasses: 'Search classes…', showExternal: 'external bases', impactTitle: 'Impact of these changes', stopBuild: 'Stop', runBuild: 'Run build check',
+    commitNow: 'Create commit', paletteHint: 'Jump to a class, function, file, tab or command…', session: 'session', prompt: 'prompt', uncommitted: 'uncommitted',
+    ruleIssues: 'rule issues', rulesOk: 'rules OK', unified: 'Unified', sideBySide: 'Side by side', provenance: 'Blame / AI', openEditor: 'Open in editor', openedIn: 'Opened in',
+    editorHint: 'set the editor in Settings', baseline: 'Baseline commit…', snapshotNow: 'Snapshot now', snapshotSaved: 'Snapshot saved to the archive', snapshotSame: 'Nothing new since the last snapshot',
+    changedFnsShort: 'changed functions', changedClasses: 'changed classes', affectedCallers: 'callers affected', affectedSubclasses: 'subclasses affected',
+    baselineNote: 'Creates one local commit with all current changes (git add -A) on the current branch. Nothing is pushed. You can undo it with git reset --soft HEAD~1.',
+    baselineDefault: 'Baseline before changes', baselineConfirm: 'I understand this creates a commit in this repository (local only, no push).', committed: 'Committed', notPushed: 'not pushed',
+    noInheritance: 'No inheritance or interface relations found in this folder.', inhEdges: 'relations', externalBase: 'external (not in this folder)', externalNote: 'Defined outside this folder (library or framework).',
+    baseTypes: 'Base types / interfaces', derivedTypes: 'Derived types / implementations', overrides: 'Overrides',
+    legendInh: 'bases on the left, derived types on the right · solid = extends · violet dashed = implements · pink = virtual · teal = embeds · * = inferred (Go) · ↻ = overrides',
+    archiveNote: 'Snapshots of uncommitted work, taken automatically a few seconds after files change (compressed, stored in the app data folder, not in the repository). View only: nothing is written back.',
+    auto: 'auto', manual: 'manual', noSnapshots: 'No snapshots yet. Edit a file or press “Snapshot now”.', deletedInSnap: 'This file was deleted in the snapshot.', viewOnly: 'view only', vsHead: 'compared with HEAD',
+    buildNote: 'Copies the folder (respecting .gitignore, without build output) to a temporary folder and runs the build there, so your files are never touched. Runs only when you press the button.',
+    detected: 'Detected build systems', willRun: 'Commands to run', noRunnable: 'No installed build tool matches this folder.', st_passed: 'passed', st_failed: 'failed', st_running: 'running', st_copying: 'copying', st_cancelled: 'cancelled',
+    aiToggle: 'Attribute lines to AI coding assistants', aiPrivacy: 'Reads the local session logs of Claude Code, Codex CLI and Gemini CLI on this computer (only entries for files inside the open folder; prompts are shown here and never leave this computer). Off by default.',
+    aiSources: 'Log folders', aiEditsFound: 'AI edits found for this folder', editor: 'Editor', custom: 'Custom command', editorCmdHint: 'Custom: program and arguments, {file} and {line} are replaced. Started without a shell.', saved: 'Saved',
+    kTab: 'tab', kCmd: 'command', kFn: 'function', kProject: 'project', closeTab: 'Close tab',
     legendFlow: 'blue border = start · orange = changed · green = seen at runtime · dashed = name-based guess',
   },
   ko: {
@@ -56,6 +74,24 @@ const T = {
     noTraces: '이 폴더의 추적 기록이 아직 없어요.', hotEdges: '관측된 호출', hotFns: '많이 실행된 함수', count: '횟수', showInFlow: '호출 흐름에서 보기',
     nodesShown: '개 노드', truncated: '최대', noSelection: '노드를 누르면 코드를 보여 줘요.', dropHint: '폴더를 찾을 수 없거나 읽을 수 없어요.',
     entry: '진입점', methods: '메서드', bases: '상위 타입', where: '위치', open2: '열기', nothing: '항목이 없어요.',
+    tabInherit: '상속 구조', tabArchive: '변경 보관함', quickJump: '빠른 이동', buildCheck: '빌드 검사', settings: '설정', close: '닫기',
+    searchClasses: '클래스 검색…', showExternal: '외부 상위 타입', impactTitle: '이번 변경의 영향 범위', stopBuild: '중지', runBuild: '빌드 검사 실행',
+    commitNow: '커밋 만들기', paletteHint: '클래스, 함수, 파일, 탭, 명령으로 바로 이동…', session: '세션', prompt: '프롬프트', uncommitted: '미커밋',
+    ruleIssues: '규칙 위반', rulesOk: '규칙 통과', unified: '한 줄 보기', sideBySide: '나란히 보기', provenance: '출처 (blame/AI)', openEditor: '에디터에서 열기', openedIn: '열었어요:',
+    editorHint: '설정에서 에디터를 지정해 주세요', baseline: '기준 커밋 만들기…', snapshotNow: '지금 스냅샷', snapshotSaved: '보관함에 스냅샷을 저장했어요', snapshotSame: '마지막 스냅샷 이후 바뀐 게 없어요',
+    changedFnsShort: '개 함수 변경', changedClasses: '개 클래스 변경', affectedCallers: '영향받는 호출자', affectedSubclasses: '영향받는 하위 클래스',
+    baselineNote: '지금의 모든 변경을 현재 브랜치에 로컬 커밋 하나로 만들어요 (git add -A). push는 하지 않아요. git reset --soft HEAD~1 로 되돌릴 수 있어요.',
+    baselineDefault: '변경 전 기준 커밋', baselineConfirm: '이 저장소에 커밋이 만들어진다는 것을 확인했어요 (로컬 전용, push 안 함).', committed: '커밋했어요', notPushed: 'push 안 함',
+    noInheritance: '이 폴더에서 상속·인터페이스 관계를 찾지 못했어요.', inhEdges: '개 관계', externalBase: '외부 (이 폴더 밖)', externalNote: '이 폴더 밖(라이브러리·프레임워크)에 정의돼 있어요.',
+    baseTypes: '상위 타입 / 인터페이스', derivedTypes: '하위 타입 / 구현', overrides: '오버라이드',
+    legendInh: '왼쪽 = 상위, 오른쪽 = 하위 · 실선 = 상속 · 보라 점선 = 구현 · 분홍 = virtual · 청록 = 임베드 · * = 추론(Go) · ↻ = 오버라이드',
+    archiveNote: '커밋 안 된 작업을 파일이 바뀌고 몇 초 뒤 자동으로 압축 저장해요 (저장소가 아니라 앱 데이터 폴더). 보기 전용이라 원본에 다시 쓰지 않아요.',
+    auto: '자동', manual: '수동', noSnapshots: '아직 스냅샷이 없어요. 파일을 고치거나 “지금 스냅샷”을 눌러 보세요.', deletedInSnap: '스냅샷 시점에 삭제된 파일이에요.', viewOnly: '보기 전용', vsHead: 'HEAD와 비교',
+    buildNote: '폴더를 임시 폴더로 복사한 뒤(.gitignore 반영, 빌드 산출물 제외) 거기서 빌드해요. 원본 파일은 건드리지 않아요. 버튼을 눌러야만 실행돼요.',
+    detected: '감지된 빌드 시스템', willRun: '실행할 명령', noRunnable: '이 폴더에 맞는 빌드 도구가 설치돼 있지 않아요.', st_passed: '성공', st_failed: '실패', st_running: '실행 중', st_copying: '복사 중', st_cancelled: '중지됨',
+    aiToggle: 'AI 코딩 도구가 바꾼 줄 표시', aiPrivacy: '이 컴퓨터에 있는 Claude Code, Codex CLI, Gemini CLI 세션 로그를 읽어요 (열린 폴더 안 파일 기록만, 프롬프트는 여기서만 보이고 밖으로 나가지 않아요). 기본값은 꺼짐이에요.',
+    aiSources: '로그 폴더', aiEditsFound: '개의 AI 수정 기록', editor: '에디터', custom: '직접 지정', editorCmdHint: '직접 지정: 프로그램과 인자, {file} {line} 이 바뀌어 들어가요. 셸 없이 실행해요.', saved: '저장했어요',
+    kTab: '탭', kCmd: '명령', kFn: '함수', kProject: '프로젝트', closeTab: '탭 닫기',
     legendFlow: '파란 테두리 = 시작점 · 주황 = 변경됨 · 초록 = 실행 중 관측 · 점선 = 이름 기반 추정',
   },
 };
@@ -79,7 +115,7 @@ function toast(msg) { const el = $('toast'); el.textContent = msg; el.classList.
 function copy(text) { navigator.clipboard?.writeText(text).then(() => toast(t('copied')), () => {}); }
 
 // ------------------------------------------------------------------ state
-const S = { model: null, tab: 'overview', git: null, trace: null, flowRoot: null, sel: null, inv: 'classes', callees: null, callers: null, changed: new Set(), modColor: [], layouts: {} };
+const S = { projects: JSON.parse(localStorage.getItem('cv.projects') || '[]'), inh: { nodes: [], edges: [] }, inhUp: new Map(), inhDown: new Map(), model: null, tab: 'overview', git: null, trace: null, flowRoot: null, sel: null, inv: 'classes', callees: null, callers: null, changed: new Set(), modColor: [], layouts: {} };
 
 const HL = { py: 'python', pyw: 'python', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'typescript', java: 'java', go: 'go', rs: 'rust', c: 'c', h: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', cs: 'csharp', json: 'json', md: 'markdown', toml: 'ini', yml: 'yaml', yaml: 'yaml', html: 'xml', css: 'css', sh: 'bash' };
 const hlLang = (p) => { const e = (p.split('.').pop() || '').toLowerCase(); const l = HL[e]; return l && window.hljs && hljs.getLanguage(l) ? l : null; };
@@ -169,7 +205,7 @@ function setTab(tab) {
   S.tab = tab;
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === tab);
   show('tab-' + tab);
-  ({ overview: renderOverview, flow: renderFlow, deps: renderDeps, inventory: renderInventory, changes: renderChanges, history: renderHistory, runtime: renderRuntime })[tab]();
+  ({ overview: renderOverview, flow: renderFlow, deps: renderDeps, inventory: renderInventory, inherit: renderInherit, changes: renderChanges, history: renderHistory, archive: renderArchive, runtime: renderRuntime })[tab]();
 }
 
 async function loadModel() {
@@ -186,9 +222,13 @@ async function loadModel() {
   $('repoName').textContent = m.name;
   $('repoName').title = m.root;
   try { S.layouts = (await api('/api/layout')).layouts || {}; } catch { S.layouts = {}; }
-  $('flowSvg')._st = null; $('depsSvg')._st = null; $('flowSvg')._viewKey = null; $('depsSvg')._viewKey = null;
+  for (const id of ['flowSvg', 'depsSvg', 'inhSvg', 'impactSvg']) { $(id)._st = null; $(id)._viewKey = null; }
+  S.inhSel = null; S.inhFocus = null; S.diffPath = null; S.changedClasses = null;
+  await loadInheritance();
   try { S.git = await api('/api/git/status'); S.changed = new Set(S.git.changed_funcs || []); } catch { S.git = { available: false }; }
   renderBadges();
+  addProject(m.root);
+  $('buildBtn').hidden = false;
   setTab('overview');
 }
 
@@ -505,7 +545,7 @@ const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 // ------------------------------------------------------------------ resizable panes (drag a divider, double-click to reset)
 const SPLITS = {
-  'tab-flow': [270, 0, 380], 'tab-deps': [0, 400], 'tab-inventory': [0, 400], 'tab-changes': [340, 0], 'tab-history': [360, 280, 0],
+  'tab-flow': [270, 0, 380], 'tab-deps': [0, 400], 'tab-inventory': [0, 400], 'tab-inherit': [260, 0, 380], 'tab-changes': [320, 0, 380], 'tab-history': [360, 280, 0], 'tab-archive': [320, 260, 0],
 };
 function setupSplitters() {
   for (const [id, defs] of Object.entries(SPLITS)) {
@@ -738,34 +778,377 @@ function renderInventory() {
   if (!$('invDetail').innerHTML) $('invDetail').innerHTML = `<div class="empty-note">${esc(t('noSelection'))}</div>`;
 }
 
-// ------------------------------------------------------------------ diff
-function renderDiff(host, d, title) {
+// ------------------------------------------------------------------ diff (unified or side by side) with provenance and rule issues
+const AI_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' };
+function provCell(pv, n) {
+  if (!pv || n == null) return '<td class="pv"></td>';
+  const l = pv.lines[n - 1];
+  if (!l) return '<td class="pv"></td>';
+  let h = '', title = '';
+  if (l.ai != null && pv.ai_edits[l.ai]) { const e = pv.ai_edits[l.ai]; h += `<span class="ai ${e.tool}">AI</span>`; title = `${AI_NAME[e.tool] || e.tool} · ${e.time}\n${t('session')}: ${e.session}\n${t('prompt')}: ${e.prompt}`; }
+  if (l.commit) { h += esc(l.commit.slice(0, 7)) + ' ' + esc(l.author.split(' ')[0]); title = (title ? title + '\n' : '') + `${l.commit} · ${l.author} · ${new Date(l.time * 1000).toLocaleString()}\n${pv.commits[l.commit] || ''}`; }
+  else h += `<span class="unc">${esc(t('uncommitted'))}</span>`;
+  return `<td class="pv" title="${esc(title)}">${h}</td>`;
+}
+function renderDiff(host, d, title, extra = {}) {
   if (d.binary) { host.innerHTML = `<div class="diff-head">${esc(title)}</div><div class="empty-note">${esc(t('binary'))}</div>`; return; }
   const lang = hlLang(d.path);
+  const sbs = localStorage.getItem('cv.diffMode') === 'sbs';
+  const pv = extra.prov && localStorage.getItem('cv.prov') !== 'off' ? extra.prov : null;
+  const iss = new Map();
+  for (const i of d.issues || []) { if (!iss.has(i.line)) iss.set(i.line, []); iss.get(i.line).push(i); }
+  const issTag = (n) => (n != null && iss.has(n) ? iss.get(n).map((i) => `<span class="iss" title="${esc(i.rule)}">⚠ ${esc(i.message)}</span>`).join('') : '');
   let rows = '';
+  const pvh = pv ? 1 : 0;
   for (const h of d.hunks) {
-    rows += `<tr class="hunk"><td colspan="3">${esc(h.header)}</td></tr>`;
-    for (const l of h.lines) rows += `<tr class="${l.o === '+' ? 'add' : l.o === '-' ? 'del' : ''}"><td class="n">${l.old ?? ''}</td><td class="n">${l.new ?? ''}</td><td class="c">${l.o === ' ' ? ' ' : l.o} ${hlLine(l.text, lang)}</td></tr>`;
+    rows += `<tr class="hunk"><td colspan="${sbs ? 4 + pvh : 3 + pvh}">${esc(h.header)}</td></tr>`;
+    if (!sbs) {
+      for (const l of h.lines) rows += `<tr class="${l.o === '+' ? 'add' : l.o === '-' ? 'del' : ''}${iss.has(l.new) && l.o === '+' ? ' issue' : ''}">${pv ? provCell(pv, l.o === '-' ? null : l.new) : ''}<td class="n">${l.old ?? ''}</td><td class="n">${l.new ?? ''}</td><td class="c">${l.o === ' ' ? ' ' : l.o} ${hlLine(l.text, lang)}${l.o === '+' ? issTag(l.new) : ''}</td></tr>`;
+    } else {
+      // pair deletions with following additions
+      const L = h.lines; let i = 0;
+      while (i < L.length) {
+        if (L[i].o === ' ') { const l = L[i++]; rows += `<tr>${pv ? provCell(pv, l.new) : ''}<td class="n">${l.old}</td><td class="c">${hlLine(l.text, lang)}</td><td class="n">${l.new}</td><td class="c">${hlLine(l.text, lang)}</td></tr>`; continue; }
+        const dels = [], adds = [];
+        while (i < L.length && L[i].o === '-') dels.push(L[i++]);
+        while (i < L.length && L[i].o === '+') adds.push(L[i++]);
+        for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
+          const a = dels[k], b = adds[k];
+          rows += `<tr class="${b && iss.has(b.new) ? 'issue' : ''}">${pv ? provCell(pv, b ? b.new : null) : ''}<td class="n">${a ? a.old : ''}</td><td class="c ${a ? 'del' : 'none'}">${a ? hlLine(a.text, lang) : ''}</td><td class="n">${b ? b.new : ''}</td><td class="c ${b ? 'add' : 'none'}">${b ? hlLine(b.text, lang) + issTag(b.new) : ''}</td></tr>`;
+        }
+      }
+    }
   }
-  host.innerHTML = `<div class="diff-head"><b class="mono">${esc(title)}</b><span style="color:#34d399">+${d.added}</span><span style="color:#f87171">−${d.removed}</span></div><table class="diff">${rows || `<tr><td class="empty-note">—</td></tr>`}</table>`;
+  const nIss = (d.issues || []).length;
+  const tools = extra.tools === false ? '' : `<span class="diff-tools">
+      ${nIss ? `<span class="issues-sum" title="${esc(d.rules || '')}">⚠ ${nIss} ${esc(t('ruleIssues'))}</span>` : (d.issues ? `<span class="dim" style="font-size:11.5px">✓ ${esc(t('rulesOk'))}</span>` : '')}
+      <button type="button" data-act="mode">${esc(sbs ? t('unified') : t('sideBySide'))}</button>
+      ${extra.prov ? `<button type="button" data-act="prov" class="${pv ? 'on' : ''}">${esc(t('provenance'))}</button>` : ''}
+      ${extra.editor ? `<button type="button" data-act="editor">${esc(t('openEditor'))}</button>` : ''}</span>`;
+  const aiBox = pv && pv.ai_edits.length ? `<div class="ai-edits">${pv.ai_edits.map((e) => `<div class="e ${e.tool}"><b>${esc(AI_NAME[e.tool] || e.tool)}</b> · <span class="dim">${esc(e.time)} · ${esc(t('session'))} ${esc(e.session.slice(0, 18))}</span><br>“${esc(e.prompt || '—')}”</div>`).join('')}</div>` : '';
+  host.innerHTML = `<div class="diff-head"><b class="mono">${esc(title)}</b><span style="color:#34d399">+${d.added}</span><span style="color:#f87171">−${d.removed}</span>${tools}</div>${aiBox}<table class="diff${sbs ? ' sbs' : ''}">${rows || `<tr><td class="empty-note">—</td></tr>`}</table>`;
+  const b = (a) => host.querySelector(`[data-act="${a}"]`);
+  if (b('mode')) b('mode').onclick = () => { localStorage.setItem('cv.diffMode', sbs ? 'uni' : 'sbs'); renderDiff(host, d, title, extra); };
+  if (b('prov')) b('prov').onclick = () => { localStorage.setItem('cv.prov', pv ? 'off' : 'on'); renderDiff(host, d, title, extra); };
+  if (b('editor')) b('editor').onclick = () => openEditor(extra.editor, (d.issues && d.issues[0] && d.issues[0].line) || firstAdded(d) || 1);
+}
+const firstAdded = (d) => { for (const h of d.hunks) for (const l of h.lines) if (l.o === '+') return l.new; return null; };
+async function openEditor(path, line) {
+  try { const r = await api('/api/open-editor', { method: 'POST', body: JSON.stringify({ path, line }) }); toast(`${t('openedIn')} ${r.program}`); }
+  catch (e) { toast(e.message + ' · ' + t('editorHint')); }
 }
 
-// ------------------------------------------------------------------ changes
+// ------------------------------------------------------------------ changes + impact
+async function refreshGit() {
+  try { S.git = await api('/api/git/status'); S.changed = new Set(S.git.changed_funcs || []); } catch { S.git = { available: false }; }
+  renderBadges();
+}
 function renderChanges() {
   const g = S.git;
-  if (!g || !g.available) { $('changesHead').innerHTML = ''; $('changesList').innerHTML = `<div class="note">${esc(t('notGit'))}</div>`; $('changesDiff').innerHTML = ''; return; }
-  const m = S.model;
-  $('changesHead').innerHTML = `<div class="dim">⎇ ${esc(g.branch)} · ${g.files.length} ${esc(t('files'))}</div>`
+  if (!g || !g.available) { $('changesHead').innerHTML = ''; $('changesList').innerHTML = `<div class="note">${esc(t('notGit'))}</div>`; $('changesDiff').innerHTML = ''; $('impactSummary').textContent = ''; $('impactSvg').innerHTML = ''; $('impactList').innerHTML = ''; return; }
+  $('changesHead').innerHTML = `<div class="dim">⎇ ${esc(g.branch)} · ${g.files.length} ${esc(t('files'))}</div>
+    <div style="display:flex;gap:6px;margin:6px 0"><button type="button" id="baselineBtn" ${g.files.length ? '' : 'disabled'}>${esc(t('baseline'))}</button><button type="button" id="snapNowBtn">${esc(t('snapshotNow'))}</button></div>`
     + (S.changed.size ? `<div class="section-title">${esc(t('changedFns'))}</div><div class="chips">${[...S.changed].slice(0, 40).map((i) => `<span class="chip" data-f="${i}">${esc(fnLabel(i))}</span>`).join('')}</div>` : '');
   for (const c of $('changesHead').querySelectorAll('[data-f]')) c.onclick = () => { S.flowRoot = +c.dataset.f; S.sel = S.flowRoot; setTab('flow'); };
-  $('changesList').innerHTML = g.files.length ? g.files.map((f, i) => `<div class="item" data-i="${i}"><span class="st ${f.status}">${esc(f.status)}</span><span class="grow mono">${esc(f.path)}</span></div>`).join('') : `<div class="empty-note">${esc(t('clean'))}</div>`;
-  $('changesDiff').innerHTML = `<div class="empty-note">${esc(t('selectFile'))}</div>`;
-  for (const it of $('changesList').querySelectorAll('[data-i]')) it.onclick = async () => {
-    for (const x of $('changesList').querySelectorAll('.item')) x.classList.toggle('on', x === it);
-    const f = g.files[+it.dataset.i];
-    renderDiff($('changesDiff'), await api('/api/git/diff?path=' + encodeURIComponent(f.path)), f.path);
+  $('baselineBtn').onclick = openBaseline;
+  $('snapNowBtn').onclick = async () => { const r = await api('/api/stash', { method: 'POST', body: '{}' }); toast(r.created ? t('snapshotSaved') : t('snapshotSame')); };
+  $('changesList').innerHTML = g.files.length ? g.files.map((f, i) => `<div class="item ${f.path === S.diffPath ? 'on' : ''}" data-i="${i}"><span class="st ${f.status}">${esc(f.status)}</span><span class="grow mono">${esc(f.path)}</span></div>`).join('') : `<div class="empty-note">${esc(t('clean'))}</div>`;
+  const pick = async (f) => {
+    S.diffPath = f.path;
+    for (const x of $('changesList').querySelectorAll('.item')) x.classList.toggle('on', g.files[+x.dataset.i]?.path === f.path);
+    const [d, pv] = await Promise.all([api('/api/git/diff?path=' + encodeURIComponent(f.path)), f.status === 'deleted' ? null : api('/api/provenance?path=' + encodeURIComponent(f.path)).catch(() => null)]);
+    renderDiff($('changesDiff'), d, f.path, { prov: pv, editor: f.status === 'deleted' ? null : f.path });
   };
-  void m;
+  for (const it of $('changesList').querySelectorAll('[data-i]')) it.onclick = () => pick(g.files[+it.dataset.i]);
+  const cur = g.files.find((f) => f.path === S.diffPath);
+  if (cur) pick(cur); else $('changesDiff').innerHTML = `<div class="empty-note">${esc(t('selectFile'))}</div>`;
+  renderImpact();
+}
+async function renderImpact() {
+  const m = S.model;
+  let r;
+  try { r = await api('/api/impact?depth=2'); } catch (e) { $('impactSummary').textContent = e.message; return; }
+  if (!r.available) return;
+  const imp = r.impact;
+  S.changedClasses = new Set(imp.changed_classes);
+  $('impactSummary').innerHTML = `${imp.changed_funcs.length} ${esc(t('changedFnsShort'))} · ${imp.changed_classes.length} ${esc(t('changedClasses'))} · <b style="color:#60a5fa">${imp.callers.length}</b> ${esc(t('affectedCallers'))} · <b style="color:#a78bfa">${imp.subclasses.length}</b> ${esc(t('affectedSubclasses'))}`;
+  const nodes = [], edges = [], layer = new Map();
+  const nodeOf = new Map();
+  const addF = (i, l, cls) => { const id = 'f' + i; if (layer.has(id)) return; layer.set(id, l); nodes.push({ id, label: fnLabel(i), sub: fnWhere(i), color: S.modColor[m.files[m.funcs[i].file].module], cls }); nodeOf.set(id, { f: i }); };
+  const addC = (ci, l, cls) => { const id = 'c' + ci; if (layer.has(id)) return; const c = m.classes[ci]; layer.set(id, l); nodes.push({ id, label: c.name, sub: `${m.files[c.file].path}:${c.line}`, color: '#a78bfa', cls }); nodeOf.set(id, { c: ci }); };
+  const MAXN = 40;
+  for (const i of imp.changed_funcs.slice(0, 12)) addF(i, 0, 'changed');
+  for (const ci of imp.changed_classes.slice(0, 6)) addC(ci, 0, 'changed');
+  for (const [i, d] of imp.callers) { if (nodes.length >= MAXN) break; addF(i, -d, 'caller'); }
+  for (const [ci, d] of imp.subclasses) { if (nodes.length >= MAXN + 10) break; if (ci < m.classes.length) addC(ci, d, ''); }
+  for (const c of m.calls) { const a = 'f' + c.from, b = 'f' + c.to; if (layer.has(a) && layer.has(b) && layer.get(a) < layer.get(b) + 1 && a !== b) edges.push({ from: a, to: b }); }
+  if (S.inh) for (const e of S.inh.edges) { const a = 'c' + e.from, b = 'c' + e.to; if (layer.has(a) && layer.has(b)) edges.push({ from: b, to: a, cls: e.rel.startsWith('implements') ? 'impl' : '', label: '' }); }
+  const { xy } = layered(nodes, edges, layer);
+  drawGraph($('impactSvg'), nodes, edges, xy, { view: 'impact', onClick: (id) => { const o = nodeOf.get(id); if (o.f != null) { S.flowRoot = o.f; S.sel = o.f; setTab('flow'); } else { S.inhSel = o.c; setTab('inherit'); } } });
+  const li = (arr, f) => arr.slice(0, 30).map(f).join('');
+  $('impactList').innerHTML = `<div class="section-title">${esc(t('affectedCallers'))}</div>${li(imp.callers, ([i, d]) => `<div class="item" data-f="${i}"><span class="dim">${d}</span><span class="grow">${esc(fnLabel(i))}<div class="sub">${esc(fnWhere(i))}</div></span></div>`) || '<div class="dim">—</div>'}
+    <div class="section-title">${esc(t('affectedSubclasses'))}</div>${li(imp.subclasses.filter(([c]) => c < m.classes.length), ([c, d]) => `<div class="item" data-c="${c}"><span class="dim">${d}</span><span class="grow">${esc(m.classes[c].name)}<div class="sub">${esc(m.files[m.classes[c].file].path)}:${m.classes[c].line}</div></span></div>`) || '<div class="dim">—</div>'}`;
+  for (const it of $('impactList').querySelectorAll('[data-f]')) it.onclick = () => { S.flowRoot = +it.dataset.f; S.sel = S.flowRoot; setTab('flow'); };
+  for (const it of $('impactList').querySelectorAll('[data-c]')) it.onclick = () => { S.inhSel = +it.dataset.c; setTab('inherit'); };
+}
+
+// ------------------------------------------------------------------ baseline commit (local only, never pushes)
+async function openBaseline() {
+  const p = await api('/api/baseline', { method: 'POST', body: JSON.stringify({ confirm: false }) });
+  $('baselineBody').innerHTML = `<h2>${esc(t('baseline'))}</h2><div class="note">${esc(t('baselineNote'))}</div>
+    <div class="dim">⎇ ${esc(p.branch)} · ${p.files.length} ${esc(t('files'))}</div>
+    <div class="list" style="max-height:220px;border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:4px">${p.files.map((f) => `<div class="item"><span class="st ${f.status}">${esc(f.status)}</span><span class="grow mono">${esc(f.path)}</span></div>`).join('')}</div>
+    <input id="baselineMsg" type="text" style="width:100%" value="${esc(t('baselineDefault'))}">
+    <label class="toggle"><input id="baselineOk" type="checkbox"><span>${esc(t('baselineConfirm'))}</span></label><div id="baselineErr" class="dim"></div>`;
+  $('baselineCommit').disabled = true;
+  $('baselineOk').onchange = () => { $('baselineCommit').disabled = !$('baselineOk').checked; };
+  $('baselineDialog').showModal();
+}
+async function commitBaseline() {
+  try {
+    const r = await api('/api/baseline', { method: 'POST', body: JSON.stringify({ confirm: true, message: $('baselineMsg').value }) });
+    $('baselineDialog').close();
+    toast(`${t('committed')} ${r.commit.slice(0, 10)} (${r.files} ${t('files')}) · ${t('notPushed')}`);
+    await refreshGit(); if (S.tab === 'changes') renderChanges();
+  } catch (e) { $('baselineErr').textContent = e.message; }
+}
+
+// ------------------------------------------------------------------ inheritance
+async function loadInheritance() {
+  try { S.inh = await api('/api/inheritance'); } catch { S.inh = { nodes: [], edges: [] }; }
+  S.inhUp = new Map(); S.inhDown = new Map();
+  for (const e of S.inh.edges) { (S.inhUp.get(e.from) || S.inhUp.set(e.from, []).get(e.from)).push(e); (S.inhDown.get(e.to) || S.inhDown.set(e.to, []).get(e.to)).push(e); }
+}
+const relCls = (r) => (r.startsWith('implements') ? 'impl' : r === 'virtual' ? 'virt' : r === 'embeds' ? 'embed' : '');
+function inhDegree(i) { return (S.inhUp.get(i)?.length || 0) + (S.inhDown.get(i)?.length || 0); }
+function renderInherit() {
+  const inh = S.inh;
+  if (S.inhSel == null || !inh.nodes[S.inhSel]) {
+    let best = null, bd = -1;
+    for (let i = 0; i < inh.nodes.length; i++) { if (inh.nodes[i].kind === 'external') continue; const d = (S.inhDown.get(i)?.length || 0) * 2 + (S.inhUp.get(i)?.length || 0); if (d > bd) { bd = d; best = i; } }
+    S.inhSel = bd > 0 ? best : null;
+  }
+  renderInheritList();
+  drawInherit();
+}
+function renderInheritList() {
+  const inh = S.inh, q = $('inhSearch').value.trim().toLowerCase();
+  let ids = inh.nodes.map((_, i) => i).filter((i) => inh.nodes[i].kind !== 'external' && (q ? inh.nodes[i].name.toLowerCase().includes(q) : inhDegree(i) > 0));
+  ids.sort((a, b) => inhDegree(b) - inhDegree(a) || inh.nodes[a].name.localeCompare(inh.nodes[b].name));
+  const total = ids.length;
+  ids = ids.slice(0, 300);
+  $('inhList').innerHTML = (inh.edges.length ? '' : `<div class="note">${esc(t('noInheritance'))}</div>`)
+    + `<div class="dim" style="font-size:11.5px">${inh.edges.length} ${esc(t('inhEdges'))} · ${total} ${esc(t('classes'))}</div>`
+    + ids.map((i) => { const n = inh.nodes[i]; return `<div class="item ${i === S.inhSel ? 'on' : ''}" data-n="${i}"><span class="dim" style="min-width:22px">${inhDegree(i)}</span><span class="grow">${esc(n.name)} <span class="dim" style="font-size:11px">${esc(n.kind)}</span><div class="sub">${esc(n.file || '')}:${n.line}</div></span></div>`; }).join('');
+  for (const it of $('inhList').querySelectorAll('[data-n]')) it.onclick = () => { S.inhSel = +it.dataset.n; renderInheritList(); drawInherit(); };
+}
+function drawInherit() {
+  const inh = S.inh, root = S.inhSel;
+  if (root == null) { $('inhSvg').innerHTML = ''; $('inhDetail').innerHTML = `<div class="empty-note">${esc(t('noInheritance'))}</div>`; $('inhInfo').textContent = ''; return; }
+  const depth = +$('inhDepth').value, ext = $('inhExternal').checked, MAX = 120;
+  const layer = new Map([[root, 0]]), nodes = [root], edges = [], seen = new Set();
+  let truncated = false;
+  const walk = (sign, map, other) => {
+    let fr = [root];
+    for (let d = 1; d <= depth && fr.length; d++) {
+      const nf = [];
+      for (const n of fr) for (const e of map.get(n) || []) {
+        const o = other(e);
+        if (!ext && inh.nodes[o].kind === 'external') continue;
+        if (!layer.has(o)) { if (nodes.length >= MAX) { truncated = true; continue; } layer.set(o, sign * d); nodes.push(o); nf.push(o); }
+        const k = e.from + '>' + e.to; if (!seen.has(k)) { seen.add(k); edges.push(e); }
+      }
+      fr = nf;
+    }
+  };
+  walk(-1, S.inhUp, (e) => e.to);      // bases to the left
+  walk(1, S.inhDown, (e) => e.from);   // derived types to the right
+  // siblings' extra edges among shown nodes
+  for (const e of inh.edges) { const k = e.from + '>' + e.to; if (layer.has(e.from) && layer.has(e.to) && !seen.has(k)) { seen.add(k); edges.push(e); } }
+  const nodeObjs = nodes.map((i) => { const n = inh.nodes[i]; const cls = [i === root ? 'root' : '', n.kind === 'interface' ? 'iface' : '', n.kind === 'external' ? 'ext' : '', S.changedClasses && S.changedClasses.has(i) ? 'changed' : ''].join(' ');
+    return { id: i, label: n.name, sub: n.kind === 'external' ? t('externalBase') : `${n.kind} · ${(n.file || '').split('/').pop()}:${n.line}`, color: n.kind === 'interface' ? '#a78bfa' : n.kind === 'external' ? '#475569' : '#38bdf8', cls, badge: n.overrides.length ? '↻' + n.overrides.length : '' }; });
+  const edgeObjs = edges.map((e) => ({ from: e.to, to: e.from, cls: relCls(e.rel) + (e.ambiguous ? ' guess' : ''), label: e.rel === 'extends' ? '' : e.rel.replace(' (implicit)', '*') }));
+  const { xy } = layered(nodeObjs, edgeObjs, layer);
+  drawGraph($('inhSvg'), nodeObjs, edgeObjs, xy, { view: 'inh:' + inh.nodes[root].id, keyOf: (i) => inh.nodes[i].id, selected: S.inhFocus ?? root, onClick: (id) => { S.inhFocus = id; showInhDetail(id); } });
+  $('inhInfo').textContent = `${nodes.length} ${t('nodesShown')}${truncated ? ` (${t('truncated')} ${MAX})` : ''}`;
+  $('inhLegend').innerHTML = esc(t('legendInh')) + '<br>' + esc(t('graphHint'));
+  showInhDetail(S.inhFocus != null && layer.has(S.inhFocus) ? S.inhFocus : root);
+}
+function showInhDetail(i) {
+  const inh = S.inh, n = inh.nodes[i], m = S.model;
+  if (!n) return;
+  const host = $('inhDetail');
+  const ups = S.inhUp.get(i) || [], downs = S.inhDown.get(i) || [];
+  const row = (j, rel) => `<div class="item" data-n="${j}"><span class="grow">${esc(inh.nodes[j].name)} <span class="dim" style="font-size:11px">${esc(rel)}</span><div class="sub">${esc(inh.nodes[j].file || t('externalBase'))}${inh.nodes[j].line ? ':' + inh.nodes[j].line : ''}</div></span></div>`;
+  host.innerHTML = `<div class="vtop"><h2 class="title">${esc(n.name)}</h2>
+    <div class="kv"><div>${esc(t('kind'))}</div><div>${esc(n.kind)}</div>${n.file ? `<div>${esc(t('file'))}</div><div class="mono">${esc(n.file)}:${n.line}-${n.end}</div><div>${esc(t('methods'))}</div><div>${n.methods}</div>` : ''}</div>
+    <div style="display:flex;gap:6px">${i !== S.inhSel ? `<button type="button" class="primary" id="inhFocusBtn">${esc(t('focus'))}</button>` : ''}${n.file ? `<button type="button" id="inhEditor">${esc(t('openEditor'))}</button>` : ''}</div>
+    <div class="section-title">${esc(t('baseTypes'))} (${ups.length})</div>${ups.map((e) => row(e.to, e.rel + (e.ambiguous ? ' ?' : ''))).join('') || '<div class="dim">—</div>'}
+    <div class="section-title">${esc(t('derivedTypes'))} (${downs.length})</div>${downs.slice(0, 60).map((e) => row(e.from, e.rel)).join('') || '<div class="dim">—</div>'}
+    <div class="section-title">${esc(t('overrides'))} (${n.overrides.length})</div>${n.overrides.map((o) => `<div class="item" ${o.func != null ? `data-f="${o.func}"` : ''}><span class="grow">${esc(o.method)} <span class="dim">← ${esc(o.base)}</span>${o.func != null ? `<div class="sub">${esc(fnWhere(o.func))}</div>` : ''}</span></div>`).join('') || '<div class="dim">—</div>'}
+    </div><div class="vgutter"></div><div class="vbot"><div class="section-title">${esc(t('source'))}</div><div class="codebox dim">${n.file ? '…' : esc(t('externalNote'))}</div></div>`;
+  vsplit(host, 'inh');
+  for (const it of host.querySelectorAll('[data-n]')) it.onclick = () => { S.inhFocus = +it.dataset.n; showInhDetail(+it.dataset.n); };
+  for (const it of host.querySelectorAll('[data-f]')) it.onclick = () => { const f = m.funcs[+it.dataset.f]; const box = host.querySelector('.vbot'); box.innerHTML = `<div class="section-title">${esc(f.qual)}</div><div class="codebox">…</div>`; showCode(box.querySelector('.codebox'), m.files[f.file].path, f.line, Math.min(f.end, f.line + 120)); };
+  const fb = host.querySelector('#inhFocusBtn'); if (fb) fb.onclick = () => { S.inhSel = i; S.inhFocus = i; renderInheritList(); drawInherit(); };
+  const eb = host.querySelector('#inhEditor'); if (eb) eb.onclick = () => openEditor(n.file, n.line);
+  if (n.file) showCode(host.querySelector('.codebox'), n.file, n.line, Math.min(n.end, n.line + 120));
+}
+
+// ------------------------------------------------------------------ change archive (view only)
+async function renderArchive() {
+  const d = await api('/api/stash');
+  const snaps = d.snapshots.slice().reverse();
+  $('archiveHead').innerHTML = `<div class="note">${esc(t('archiveNote'))}</div><button type="button" id="archSnap">${esc(t('snapshotNow'))}</button>`;
+  $('archSnap').onclick = async () => { const r = await api('/api/stash', { method: 'POST', body: '{}' }); toast(r.created ? t('snapshotSaved') : t('snapshotSame')); renderArchive(); };
+  if (!d.git) { $('archiveList').innerHTML = `<div class="note">${esc(t('notGit'))}</div>`; return; }
+  $('archiveList').innerHTML = snaps.map((s, k) => `<div class="item" data-k="${k}"><span class="dim">#${s.id}</span><span class="grow">${new Date(s.time).toLocaleString()} <span class="dim" style="font-size:11px">${esc(s.reason === 'auto' ? t('auto') : t('manual'))}</span><div class="sub">${s.files.length} ${esc(t('files'))}: ${esc(s.files.slice(0, 3).map((f) => f.path.split('/').pop()).join(', '))}</div></span></div>`).join('') || `<div class="empty-note">${esc(t('noSnapshots'))}</div>`;
+  $('archiveFiles').innerHTML = ''; $('archiveDiff').innerHTML = '';
+  for (const it of $('archiveList').querySelectorAll('[data-k]')) it.onclick = () => {
+    for (const x of $('archiveList').querySelectorAll('.item')) x.classList.toggle('on', x === it);
+    const s = snaps[+it.dataset.k];
+    $('archiveFiles').innerHTML = s.files.map((f, i) => `<div class="item" data-i="${i}"><span class="st ${f.status}">${esc(f.status)}</span><span class="grow mono">${esc(f.path)}</span></div>`).join('');
+    for (const fi of $('archiveFiles').querySelectorAll('[data-i]')) fi.onclick = async () => {
+      for (const x of $('archiveFiles').querySelectorAll('.item')) x.classList.toggle('on', x === fi);
+      const f = s.files[+fi.dataset.i];
+      if (!f.oid) { $('archiveDiff').innerHTML = `<div class="empty-note">${esc(t('deletedInSnap'))}</div>`; return; }
+      const r = await api(`/api/stash/file?oid=${f.oid}&path=${encodeURIComponent(f.path)}`);
+      renderDiff($('archiveDiff'), r.diff_vs_head, `#${s.id} · ${f.path}`, { tools: false });
+      $('archiveDiff').querySelector('.diff-head').insertAdjacentHTML('beforeend', `<span class="view-only">${esc(t('viewOnly'))}</span><span class="dim" style="font-size:11.5px">${esc(t('vsHead'))}</span>`);
+    };
+    if (s.files.length) $('archiveFiles').querySelector('[data-i]').click();
+  };
+  if (snaps.length) $('archiveList').querySelector('[data-k]').click();
+}
+
+// ------------------------------------------------------------------ build check (temporary copy, explicit confirmation)
+async function openBuild() {
+  const p = await api('/api/build/plan');
+  S.buildPlans = p.plans;
+  $('buildBody').innerHTML = `<h2>${esc(t('buildCheck'))}</h2><div class="note">${esc(t('buildNote'))}</div>
+    <div class="section-title">${esc(t('detected'))}</div><div>${p.detected.map((b) => `<span class="badge build">⚙ ${esc(b.tool)}</span> <span class="mono dim">${esc(b.file)}</span>`).join('<br>') || esc(t('noBuild'))}</div>
+    ${p.plans.length ? `<div class="section-title">${esc(t('willRun'))}</div><select id="buildPlan">${p.plans.map((pl, i) => `<option value="${i}">${esc(pl.tool)}: ${esc(pl.steps.map((s) => s.join(' ')).join('  →  '))}</option>`).join('')}</select><div class="dim" id="buildPlanNote" style="font-size:12px;margin-top:4px">${esc(p.plans[0].note || '')}</div>` : `<div class="note">${esc(t('noRunnable'))}</div>`}
+    <div id="buildStatus" style="margin-top:10px"></div><pre class="log" id="buildLog" hidden></pre>`;
+  if ($('buildPlan')) $('buildPlan').onchange = () => { $('buildPlanNote').textContent = S.buildPlans[+$('buildPlan').value].note || ''; };
+  $('buildRun').hidden = !p.plans.length;
+  $('buildRun').disabled = false;
+  $('buildDialog').showModal();
+  const st = await api('/api/build/status?from=0');
+  if (st.state !== 'none') showBuildStatus(st, true);
+}
+function showBuildStatus(st, reset) {
+  const log = $('buildLog');
+  if (!log) return;
+  log.hidden = false;
+  if (reset) { log.textContent = ''; S.buildLines = 0; }
+  if (st.output && st.output.length) { log.textContent += st.output.join('\n') + '\n'; S.buildLines = st.lines; log.scrollTop = log.scrollHeight; }
+  const running = st.state === 'running' || st.state === 'copying';
+  $('buildStatus').innerHTML = `<span class="state ${st.state}">${esc(t('st_' + st.state) || st.state)}</span> <span class="dim">${esc(st.tool || '')} · ${((st.elapsed_ms || 0) / 1000).toFixed(1)} s${st.exit_code != null ? ' · exit ' + st.exit_code : ''}</span>`;
+  $('buildCancel').hidden = !running;
+  $('buildRun').disabled = running;
+}
+async function runBuild() {
+  try {
+    await api('/api/build/run', { method: 'POST', body: JSON.stringify({ confirm: true, index: +($('buildPlan')?.value || 0) }) });
+    showBuildStatus({ state: 'copying', output: [] }, true);
+    pollBuild();
+  } catch (e) { toast(e.message); }
+}
+async function pollBuild() {
+  for (;;) {
+    const st = await api('/api/build/status?from=' + (S.buildLines || 0));
+    showBuildStatus(st, false);
+    if (st.state !== 'running' && st.state !== 'copying') break;
+    await sleep(300);
+  }
+}
+
+// ------------------------------------------------------------------ settings (AI attribution, editor)
+async function openSettings() {
+  const [s, ai] = await Promise.all([api('/api/settings'), S.model ? api('/api/ai').catch(() => null) : null]);
+  $('settingsBody').innerHTML = `<h2>${esc(t('settings'))}</h2>
+    <label class="toggle"><input id="setAi" type="checkbox" ${s.ai_attribution ? 'checked' : ''}><span><b>${esc(t('aiToggle'))}</b><br><span class="dim">${esc(t('aiPrivacy'))}</span></span></label>
+    ${ai ? `<div class="section-title">${esc(t('aiSources'))}</div>${ai.sources.map((x) => `<div class="mono" style="font-size:12px">${x.exists ? '●' : '○'} ${esc(AI_NAME[x.tool] || x.tool)} — ${esc(x.dir)}</div>`).join('')}${ai.enabled ? `<div class="dim" style="margin-top:4px">${ai.total} ${esc(t('aiEditsFound'))}</div>` : ''}` : ''}
+    <div class="section-title">${esc(t('editor'))}</div>
+    <select id="setEditor"><option value="vscode">VS Code (code --goto)</option><option value="visualstudio">Visual Studio (devenv /edit)</option><option value="jetbrains">JetBrains (idea --line)</option><option value="custom">${esc(t('custom'))}</option></select>
+    <input id="setCmd" type="text" style="width:100%;margin-top:6px" placeholder="subl {file}:{line}" value="${esc(s.editor_command)}">
+    <div class="dim" style="font-size:12px;margin-top:4px">${esc(t('editorCmdHint'))}</div>`;
+  $('setEditor').value = s.editor || 'vscode';
+  const save = async () => { await api('/api/settings', { method: 'POST', body: JSON.stringify({ ai_attribution: $('setAi').checked, editor: $('setEditor').value, editor_command: $('setCmd').value }) }); toast(t('saved')); };
+  $('setAi').onchange = async () => { await save(); openSettings(); if (S.tab === 'changes') renderChanges(); };
+  $('setEditor').onchange = save; $('setCmd').onchange = save;
+  if (!$('settingsDialog').open) $('settingsDialog').showModal();
+}
+
+// ------------------------------------------------------------------ command palette (Ctrl+K)
+function paletteItems(q) {
+  const m = S.model, out = [];
+  const cmds = [['tab', t('tabOverview'), () => setTab('overview')], ['tab', t('tabFlow'), () => setTab('flow')], ['tab', t('tabDeps'), () => setTab('deps')], ['tab', t('tabInventory'), () => setTab('inventory')], ['tab', t('tabInherit'), () => setTab('inherit')], ['tab', t('tabChanges'), () => setTab('changes')], ['tab', t('tabHistory'), () => setTab('history')], ['tab', t('tabArchive'), () => setTab('archive')], ['tab', t('tabRuntime'), () => setTab('runtime')], ['cmd', t('buildCheck'), openBuild], ['cmd', t('settings'), openSettings], ['cmd', t('rescan'), () => $('rescanBtn').click()], ['cmd', t('openFolder'), () => $('openBtn').click()]];
+  const ql = q.toLowerCase();
+  const score = (s) => { const l = s.toLowerCase(); if (!ql) return 1; if (l === ql) return 100; if (l.startsWith(ql)) return 50; const i = l.indexOf(ql); return i < 0 ? 0 : 20 - Math.min(i, 19); };
+  for (const [k, label, fn] of cmds) { const sc = score(label); if (sc) out.push({ k: k === 'tab' ? t('kTab') : t('kCmd'), label, sub: '', sc: sc + 5, fn }); }
+  if (m && ql) {
+    m.classes.forEach((c, i) => { const sc = score(c.name); if (sc) out.push({ k: t('klass'), label: c.name, sub: `${m.files[c.file].path}:${c.line}`, sc: sc + 2, fn: () => { const ni = S.inh.nodes.findIndex((n) => n.class === i); S.inhSel = ni >= 0 ? ni : null; S.inhFocus = null; setTab('inherit'); } }); });
+    m.funcs.forEach((f, i) => { if (f.kind === 'module') return; const sc = Math.max(score(f.name), score(f.qual)); if (sc) out.push({ k: t('kFn'), label: f.qual, sub: fnWhere(i), sc, fn: () => { S.flowRoot = i; S.sel = i; setTab('flow'); } }); });
+    m.files.forEach((f, fi) => { const sc = score(f.path.split('/').pop()) || (f.path.toLowerCase().includes(ql) ? 1 : 0); if (sc) out.push({ k: t('file'), label: f.path, sub: f.lang, sc: sc - 1, fn: () => { const mod = m.funcs.findIndex((x) => x.file === fi && x.kind === 'module'); if (S.git?.files?.some((g) => g.path === f.path)) { S.diffPath = f.path; setTab('changes'); } else if (mod >= 0) { S.flowRoot = mod; S.sel = mod; setTab('flow'); } } }); });
+  }
+  for (const p of (S.projects || [])) { const name = p.split(/[\\/]/).pop(); const sc = score(name); if (sc && p !== m?.root) out.push({ k: t('kProject'), label: name, sub: p, sc, fn: () => openFolder(p) }); }
+  out.sort((a, b) => b.sc - a.sc);
+  return out.slice(0, 60);
+}
+function openPalette() {
+  const dlg = $('paletteDialog'), inp = $('paletteInput');
+  let items = [], cur = 0;
+  const render = () => {
+    items = paletteItems(inp.value.trim());
+    cur = Math.min(cur, Math.max(0, items.length - 1));
+    $('paletteList').innerHTML = items.map((it, i) => `<div class="item ${i === cur ? 'on' : ''}" data-i="${i}"><span class="k">${esc(it.k)}</span><span class="grow">${esc(it.label)}<div class="sub">${esc(it.sub)}</div></span></div>`).join('') || `<div class="empty-note">${esc(t('nothing'))}</div>`;
+    for (const el of $('paletteList').querySelectorAll('[data-i]')) el.onclick = () => go(+el.dataset.i);
+    $('paletteList').querySelector('.item.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  const go = (i) => { const it = items[i]; if (!it) return; dlg.close(); it.fn(); };
+  inp.value = ''; cur = 0;
+  inp.oninput = () => { cur = 0; render(); };
+  inp.onkeydown = (e) => { if (e.key === 'ArrowDown') { cur = Math.min(items.length - 1, cur + 1); render(); e.preventDefault(); } else if (e.key === 'ArrowUp') { cur = Math.max(0, cur - 1); render(); e.preventDefault(); } else if (e.key === 'Enter') { go(cur); e.preventDefault(); } };
+  render();
+  if (!dlg.open) dlg.showModal();
+  inp.focus();
+}
+
+// ------------------------------------------------------------------ project tabs
+function renderProjects() {
+  const cur = S.model?.root;
+  $('projTabs').innerHTML = (S.projects || []).map((p, i) => `<div class="proj-tab ${p === cur ? 'on' : ''}" data-p="${i}" title="${esc(p)}"><span class="n">${esc(p.split(/[\\/]/).filter(Boolean).pop() || p)}</span><span class="x" data-x="${i}" title="${esc(t('closeTab'))}">×</span></div>`).join('');
+  for (const el of $('projTabs').querySelectorAll('[data-p]')) el.onclick = (e) => {
+    const p = S.projects[+el.dataset.p];
+    if (e.target.dataset.x != null) { S.projects.splice(+e.target.dataset.x, 1); localStorage.setItem('cv.projects', JSON.stringify(S.projects)); renderProjects(); if (p === cur && S.projects.length) openFolder(S.projects[0]); return; }
+    if (p !== cur) openFolder(p).catch((er) => toast(er.message));
+  };
+}
+function addProject(root) {
+  S.projects = (S.projects || []).filter((p) => p !== root);
+  S.projects.push(root);
+  if (S.projects.length > 6) S.projects.shift();
+  localStorage.setItem('cv.projects', JSON.stringify(S.projects));
+  renderProjects();
+}
+
+// ------------------------------------------------------------------ live updates (long-poll, no timers polling the disk)
+async function eventLoop() {
+  let seen = { tree: 0, ai: 0, build: 0, stash: 0 }, first = true;
+  for (;;) {
+    let g;
+    try { g = await api(`/api/events?tree=${seen.tree}&ai=${seen.ai}&build=${seen.build}&stash=${seen.stash}`); } catch { await sleep(3000); continue; }
+    if (first) { seen = g; first = false; continue; }
+    const tree = g.tree !== seen.tree, ai = g.ai !== seen.ai, stash = g.stash !== seen.stash;
+    seen = g;
+    if (!S.model) continue;
+    if (tree || ai) {
+      clearTimeout(eventLoop.h);
+      eventLoop.h = setTimeout(async () => { await refreshGit(); if (S.tab === 'changes' && !document.querySelector('dialog[open]')) renderChanges(); }, 600);
+    }
+    if (stash && S.tab === 'archive') renderArchive();
+  }
 }
 
 // ------------------------------------------------------------------ history
@@ -938,12 +1321,28 @@ function wire() {
   $('invClasses').onclick = () => { S.inv = 'classes'; renderInventory(); };
   $('invFuncs').onclick = () => { S.inv = 'funcs'; renderInventory(); };
   $('invFilter').oninput = renderInventory;
+  $('inhSearch').oninput = renderInheritList;
+  $('inhDepth').onchange = $('inhExternal').onchange = drawInherit;
+  $('inhFit').onclick = () => $('inhSvg')._fit && $('inhSvg')._fit();
+  $('inhReset').onclick = () => resetLayout($('inhSvg'), drawInherit);
+  $('buildBtn').onclick = () => openBuild().catch((e) => toast(e.message));
+  $('buildRun').onclick = runBuild;
+  $('buildCancel').onclick = () => api('/api/build/cancel', { method: 'POST', body: '{}' });
+  $('buildClose').onclick = () => $('buildDialog').close();
+  $('settingsBtn').onclick = () => openSettings().catch((e) => toast(e.message));
+  $('settingsClose').onclick = () => $('settingsDialog').close();
+  $('baselineCommit').onclick = commitBaseline;
+  $('baselineClose').onclick = () => $('baselineDialog').close();
+  $('paletteBtn').onclick = openPalette;
+  document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); } });
 }
 
 async function init() {
   applyI18n();
   wire();
   setupSplitters();
+  renderProjects();
+  eventLoop();
   window.__inlinePicker = makePicker($('inlinePicker'));
   const hash = decodeURIComponent(location.hash.slice(1));
   if (hash.startsWith('tour=')) {
@@ -956,6 +1355,6 @@ async function init() {
   const st = await api('/api/state');
   if (st.root) { $('repoName').textContent = st.root; await waitScan(); } else show('empty');
 }
-window.CV = { S, setTab, openFolder };
+window.CV = { S, setTab, openFolder, openPalette, openBuild, runBuild, openSettings, openBaseline, renderChanges, drawInherit, moveCaret, fakeDrag, tap, centerOf, caret, caption: (h) => { const c = $('caption'); if (!h) { c.hidden = true; return; } c.innerHTML = h; c.hidden = false; } };
 init().catch((e) => { show('empty'); toast(e.message); });
 })();
